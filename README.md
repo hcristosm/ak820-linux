@@ -67,7 +67,15 @@ Upgrading from 0.3.3 or older: run `ak820 setup` once more, so the udev rule als
 | Linux Mint 22.3 (Cinnamon) | AppImage and `install.sh` | 0.3.3 |
 | Fedora 44 (KDE Plasma, Wayland) | AppImage and `install.sh` | 0.3.3 |
 | Ubuntu 26.04 LTS (GNOME) | AppImage and `install.sh` | 0.3.3 |
+| Ubuntu 26.10 | AppImage | 0.3.3 |
 | Debian 13 (GNOME) | AppImage and `install.sh` | 0.3.3 |
+| Linux Mint 27 (Cinnamon) | AppImage | 0.3.3 |
+| Arch Linux | AppImage | 0.3.3 |
+| CachyOS | AppImage | 0.3.3 |
+| Nobara | AppImage | 0.3.3 |
+| Fedora Silverblue 45 | AppImage | 0.3.3 |
+| Red Hat Enterprise Linux 10 | AppImage | 0.3.3 |
+| openSUSE Tumbleweed | AppImage | 0.3.3 |
 
 Tried it on another distro? [Open an issue](https://github.com/hcristosm/ak820-linux/issues) and say whether it
 worked, so this table can grow.
