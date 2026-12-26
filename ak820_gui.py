@@ -2,7 +2,7 @@
 """Qt GUI for ak820.py: effects, per-key colors, screen image and clock."""
 import json, os, sys, threading
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QFileDialog,
                                QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QMainWindow, QMessageBox,
@@ -43,6 +43,7 @@ QPushButton:checked {{ background: {BG}; border: 2px solid {ACCENT}; color: {ACC
 QPushButton:disabled {{ color: {MUTED}; border-color: {SURFACE}; }}
 QPushButton#accent {{ background: {ACCENT}; color: {BG}; border: none; font-weight: bold; padding: 8px 22px; }}
 QPushButton#accent:hover {{ background: #67e8f9; }}
+QPushButton#accent:disabled {{ background: {LINE}; color: {MUTED}; }}
 QPushButton#mode {{ min-height: 44px; }}
 QPushButton#key {{ padding: 0; border-radius: 6px; font-size: 8pt; }}
 QPushButton#swatch {{ min-width: 44px; max-width: 44px; min-height: 26px; max-height: 26px; padding: 0; }}
@@ -143,7 +144,10 @@ class App(QMainWindow):
         side.setFixedWidth(200)
         sv = QVBoxLayout(side)
         sv.addWidget(QLabel("◆ AK820 Pro", objectName="brand"))
+        self.link = QLabel(objectName="muted")
+        sv.addWidget(self.link)
         self.nav, self.stack = QListWidget(), QStackedWidget()
+        self.cable_only = []  # action buttons of the pages that don't work through the dongle
         sv.addWidget(self.nav)
         for nav, title, fill, action, slot in (
                 ("✦  Effects", "Effects", self.fill_effects, "Apply", self.apply_effect),
@@ -180,6 +184,10 @@ class App(QMainWindow):
         self.denied.connect(self.offer_setup)
         self.progress.connect(self.bar.setValue)
         self.say("Ready.")
+        self.update_link()
+        self.link_timer = QTimer(self, interval=2000)  # follows the cable being plugged in or out
+        self.link_timer.timeout.connect(self.update_link)
+        self.link_timer.start()
         self.refresh_profiles()
         if "last" in self.cfg:
             try:
@@ -196,12 +204,22 @@ class App(QMainWindow):
         fill(v)
         v.addStretch()
         b = QPushButton(action, objectName="accent")
+        if slot in (self.apply_keys, self.apply_screen, self.toggle_music):
+            self.cable_only.append(b)
         b.clicked.connect(slot)
         v.addWidget(b, alignment=Qt.AlignRight)
         return w
 
     def say(self, msg):
         self.statusBar().showMessage(msg)
+
+    def update_link(self):
+        link = ak820.connection()
+        self.link.setText({"cable": "USB cable", "dongle": "2.4 GHz dongle"}.get(link, "Not connected"))
+        for b in self.cable_only:
+            running = self.music_stop and b is self.music_btn  # Stop must stay clickable
+            b.setEnabled(link != "dongle" or bool(running))
+            b.setToolTip("Needs the USB cable" if link == "dongle" else "")
 
     # --- settings: "last" is restored on start, profiles are named snapshots of the same state ---
     def get_state(self):
@@ -291,16 +309,15 @@ class App(QMainWindow):
 
         def work():
             try:
-                kb = ak820.Kbd()
+                kb = ak820.connect()
                 try:
                     fn(kb)
                 finally:
-                    os.close(kb.fd)
-                    kb.lcd is not None and os.close(kb.lcd)
+                    kb.close()
                 msg = label + ": done."
             except ak820.NoPermission as e:
                 return self.denied.emit(str(e))
-            except (SystemExit, Exception) as e:  # find_hidraw exits with a message when the keyboard is missing
+            except (SystemExit, Exception) as e:  # connect exits with a message when the keyboard is missing
                 msg = f"Error: {e}"
             self.done.emit(msg)
 
@@ -572,6 +589,7 @@ def selftest():
     import tempfile
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     app = QApplication.instance() or QApplication([])
+    ak820.connection = lambda: "cable"  # not whatever is plugged in while testing
     d = tempfile.mkdtemp()
     path = os.path.join(d, "config.json")
     a = App(path)
@@ -594,20 +612,20 @@ def selftest():
     b.show_preview()
     assert b.image_path is None and b.statusBar().currentMessage().startswith("Can't open image")
     # keyboard missing: the error is shown and the app is not stuck busy
-    real, ak820.Kbd = ak820.Kbd, lambda: sys.exit("AK820 not found")
+    real, ak820.connect = ak820.connect, lambda: sys.exit("AK820 not found")
     try:
         b.run("Clock", lambda kb: None)
         while b.busy:
             app.processEvents()
     finally:
-        ak820.Kbd = real
+        ak820.connect = real
     assert b.statusBar().currentMessage() == "Error: AK820 not found", b.statusBar().currentMessage()
     # no permission: setup is offered; declining leaves the error shown, accepting runs ak820.setup
     def denied():
         raise ak820.NoPermission("no permission to open /dev/hidraw7")
     asked, ran = [], []
     real_q, real_setup = QMessageBox.question, ak820.setup
-    ak820.Kbd, ak820.setup = denied, lambda: ran.append(1)
+    ak820.connect, ak820.setup = denied, lambda: ran.append(1)
     try:
         for n, answer in enumerate((QMessageBox.No, QMessageBox.Yes), 1):
             QMessageBox.question = lambda *a, answer=answer: asked.append(1) or answer
@@ -615,7 +633,7 @@ def selftest():
             while len(asked) < n or b.busy:
                 app.processEvents()
     finally:
-        ak820.Kbd, ak820.setup, QMessageBox.question = real, real_setup, real_q
+        ak820.connect, ak820.setup, QMessageBox.question = real, real_setup, real_q
     assert asked == [1, 1] and ran == [1], (asked, ran)
     assert b.statusBar().currentMessage().startswith("Keyboard access set up"), b.statusBar().currentMessage()
     # music: Start runs until Stop, then the button and busy flag reset
@@ -623,19 +641,29 @@ def selftest():
         assert opts()["style"] in ak820.STYLES
         while not stop():
             threading.Event().wait(0.01)
-    real_kbd, real_music = ak820.Kbd, ak820.music
-    ak820.Kbd = lambda: type("Kbd", (), dict(fd=os.open(os.devnull, os.O_RDONLY), lcd=None))()
+    real_music = ak820.music
+    ak820.connect = lambda: type("Kbd", (), dict(close=lambda self: None))()
     ak820.music = fake_music
     try:
         btn = b.stack.widget(4).findChild(QPushButton, "accent")
         btn.click()
         assert btn.text() == "Stop" and b.busy
+        ak820.connection = lambda: "dongle"  # cable pulled while music runs: Stop still works
+        b.update_link()
+        assert btn.isEnabled()
         btn.click()
         while b.busy:
             app.processEvents()
         assert btn.text() == "Start" and b.statusBar().currentMessage() == "Music: done."
     finally:
-        ak820.Kbd, ak820.music = real_kbd, real_music
+        ak820.connect, ak820.music = real, real_music
+    # through the dongle only effects and the clock can be sent; the cable brings the rest back
+    for link, text, on in (("dongle", "2.4 GHz dongle", False), (None, "Not connected", True), ("cable", "USB cable", True)):
+        ak820.connection = lambda link=link: link
+        b.update_link()
+        assert b.link.text() == text
+        enabled = [b.stack.widget(i).findChild(QPushButton, "accent").isEnabled() for i in range(5)]
+        assert enabled == [True, on, on, True, on], (link, enabled)
     b.close()
     # a corrupted config is kept aside and the app starts with defaults
     with open(path, "w") as f:

@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""AJAZZ AK820 Pro (USB 0c45:8009) RGB + TFT screen tool for Linux.
+"""AJAZZ AK820 Pro (USB 0c45:8009, 2.4 GHz dongle 0c45:fdfd) RGB + TFT screen tool for Linux.
 
 Protocol recovered from the vendor's DeviceDriver.exe v1.0.0.5:
   - commands: 64-byte HID feature reports on the vendor interface (usage page 0xff13)
   - screen data: 4096-byte output reports on the vendor interface (usage page 0xff68)
+  - through the dongle: 32-byte output reports on its vendor interface (usage page 0xff60); effects and clock only
 """
 import argparse, array, colorsys, fcntl, glob, os, select, shutil, subprocess, sys, time
 
 __version__ = "0.3.3"
 
-VID_PIDS = {(0x0C45, 0x8009), (0x0C45, 0x800A)}
+VID_PIDS = {(0x0C45, 0x8009), (0x0C45, 0x800A)}  # keyboard on the USB cable
+DONGLE_IDS = {(0x0C45, 0xFDFD)}                  # 2.4 GHz receiver
 # same text as 70-ak820.rules (selftest checks), so a packaged copy without that file can still install it
 RULE_PATH = "/etc/udev/rules.d/70-ak820.rules"
 UDEV_RULE = "# AJAZZ AK820 Pro: let the logged-in user open its hidraw nodes (used by ak820.py)\n" + "".join(
     f'KERNEL=="hidraw*", ATTRS{{idVendor}}=="{v:04x}", ATTRS{{idProduct}}=="{p:04x}", TAG+="uaccess"\n'
-    for v, p in sorted(VID_PIDS))
+    for v, p in sorted(VID_PIDS | DONGLE_IDS))
 DELAY = 0.035  # <cmd_delaytime value="35"/> from the vendor's rgb-keyboard.xml
 W = H = 128    # <screen width="128" height="128" gif_headlength="256" gif_maxframes="140"/>
 HEAD, MAX_FRAMES, CHUNK = 256, 140, 4096
@@ -50,24 +52,44 @@ def ioc(nr, size):  # _IOC(_IOC_READ|_IOC_WRITE, 'H', nr, size)
     return (3 << 30) | (size << 16) | (ord("H") << 8) | nr
 
 
-def find_hidraw(usage_page):
-    """hidraw node of the keyboard whose report descriptor starts with Usage Page (usage_page)."""
+def hidraw_node(usage_page, ids):
+    """/dev path of the first hidraw node of these USB ids whose report descriptor starts with Usage Page, or None."""
     tag = bytes([0x06, usage_page & 0xFF, usage_page >> 8])
     for node in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
         ue = open(node + "/device/uevent").read()
         hid_id = next(l for l in ue.splitlines() if l.startswith("HID_ID=")).split("=")[1]
         _, vid, pid = (int(x, 16) for x in hid_id.split(":"))
-        if (vid, pid) in VID_PIDS and open(node + "/device/report_descriptor", "rb").read().startswith(tag):
+        if (vid, pid) in ids and open(node + "/device/report_descriptor", "rb").read().startswith(tag):
             return "/dev/" + os.path.basename(node)
-    sys.exit(f"AK820 interface 0x{usage_page:04x} not found (USB cable plugged in? udev rule installed?)")
+    return None
+
+
+def connection():
+    """How the keyboard can be reached now: "cable", "dongle" (plugged in; the keyboard may be asleep or off) or None."""
+    if hidraw_node(0xFF13, VID_PIDS):
+        return "cable"
+    return "dongle" if hidraw_node(0xFF60, DONGLE_IDS) else None
+
+
+def connect():
+    """The keyboard over the USB cable if it is there, else through the dongle."""
+    return Dongle() if connection() == "dongle" else Kbd()
+
+
+def usb_id(hidraw):
+    """(vid, pid, version) of the USB device behind a /dev/hidrawN path."""
+    dev = os.path.realpath(f"/sys/class/hidraw/{os.path.basename(hidraw)}/device") + "/../../"
+    return tuple(int(open(dev + f).read(), 16) for f in ("idVendor", "idProduct", "bcdDevice"))
 
 
 class NoPermission(SystemExit):
     """The keyboard is there but this user may not open it; exits like sys.exit, the GUI catches it to offer setup."""
 
 
-def open_hidraw(usage_page):
-    path = find_hidraw(usage_page)
+def open_hidraw(usage_page, ids=VID_PIDS):
+    path = hidraw_node(usage_page, ids)
+    if not path:
+        sys.exit(f"AK820 interface 0x{usage_page:04x} not found (USB cable or 2.4 GHz dongle plugged in?)")
     try:
         return os.open(path, os.O_RDWR)
     except PermissionError:
@@ -89,6 +111,15 @@ class Kbd:
     def __init__(self):
         self.fd = open_hidraw(0xFF13)
         self.lcd = None
+
+    def close(self):
+        os.close(self.fd)
+        if self.lcd is not None:
+            os.close(self.lcd)
+
+    def info(self):
+        """(vid, pid, firmware version) of the keyboard."""
+        return usb_id(hidraw_node(0xFF13, VID_PIDS))
 
     def feature(self, data, readback=True, delay=DELAY):
         """Mirrors the vendor's send routine: sleep, SetFeature(65 bytes), sleep, GetFeature."""
@@ -153,6 +184,60 @@ class Kbd:
         self.cmd(0x28, 1)
         self.feature(time_packet(time.localtime()))
         self.cmd(0x02)
+
+
+class Dongle:
+    """The keyboard through its 2.4 GHz receiver: one 32-byte report per command, which the keyboard echoes back."""
+    TRIES, TIMEOUT = 3, 0.4  # replies take ~15 ms; no reply at all means asleep, off or not in 2.4G mode
+
+    def __init__(self, fd=None):
+        self.fd = open_hidraw(0xFF60, DONGLE_IDS) if fd is None else fd
+
+    def close(self):
+        os.close(self.fd)
+
+    def send(self, op, data=b""):
+        """Send one command and return the keyboard's 32-byte reply."""
+        frame = dongle_frame(op, data)
+        while select.select([self.fd], [], [], 0)[0]:  # drop what was queued before this command
+            os.read(self.fd, 64)
+        for _ in range(self.TRIES):
+            os.write(self.fd, b"\0" + frame)
+            end = time.monotonic() + self.TIMEOUT
+            while select.select([self.fd], [], [], max(0, end - time.monotonic()))[0]:
+                r = os.read(self.fd, 64)
+                # every program that has the dongle open gets every reply, so skip the ones to other commands
+                if len(r) == 32 and r[0] == op and r[2] == frame[2] and r[31] == sum(r[:31]) & 0xFF:
+                    return r
+        sys.exit("the keyboard did not answer through the dongle (switch on 2.4G? press a key to wake it up)")
+
+    def info(self):
+        """(vid, pid, firmware version) of the keyboard, not of the dongle."""
+        r = self.send(0x02)
+        return tuple(int.from_bytes(r[i:i + 2], "little") for i in (7, 9, 11))
+
+    def set_mode(self, mode, rgb=None, brightness=5, speed=3, direction=0):
+        """Built-in effect; rgb=None means rainbow."""
+        self.send(0x05, light_packet(mode, rgb or (255, 0, 0), rgb is None, brightness, speed, direction)[:16])
+
+    def sync_time(self):
+        self.send(0x0C, dongle_time(time.localtime()))
+
+    def cable_only(self, *_):
+        sys.exit("this needs the USB cable (the dongle only does effects and clock)")
+
+    set_keys = upload_screen = live = cable_only
+
+
+def dongle_frame(op, data=b""):
+    """[op, length, chunk number (always 0 here), up to 28 data bytes, sum of the rest]"""
+    p = bytes([op, len(data), 0]) + data.ljust(28, b"\0")
+    return p + bytes([sum(p) & 0xFF])
+
+
+def dongle_time(t):
+    """The cable's clock packet cut to 16 bytes, with the end mark moved to the new end."""
+    return time_packet(t)[:14] + b"\xaa\x55"
 
 
 def light_packet(mode, rgb, rainbow, brightness, speed, direction):
@@ -370,6 +455,7 @@ def main():
                          "pulse: whole keyboard flashes on beats")
     mu.add_argument("--colors", type=palette, default="classic",
                     help="classic (green->yellow->red), rainbow, or two colors RRGGBB-RRGGBB")
+    sub.add_parser("info", help="show how the keyboard is connected and its firmware version")
     sub.add_parser("setup", help="allow your user to open the keyboard (installs a udev rule, asks for your password)")
     sub.add_parser("selftest", help="check packet builders (no keyboard needed)")
     a = ap.parse_args()
@@ -382,8 +468,14 @@ def main():
     if a.cmd == "keys" and a.list:
         return print(" ".join(KEYS))
 
-    kb = Kbd()
-    if a.cmd == "mode":
+    kb = connect()
+    if a.cmd in ("keys", "screen", "music") and isinstance(kb, Dongle):
+        kb.cable_only()
+    if a.cmd == "info":
+        vid, pid, fw = kb.info()
+        print(f"connection: {'2.4 GHz dongle' if isinstance(kb, Dongle) else 'USB cable'}\n"
+              f"keyboard:   {vid:04x}:{pid:04x}, firmware {fw >> 8:x}.{fw & 0xFF:02x}")
+    elif a.cmd == "mode":
         mode = MODE_BY_NAME.get(a.mode.lower()) if not a.mode.isdigit() else int(a.mode)
         if mode not in MODES:
             sys.exit(f"unknown mode {a.mode}")
@@ -458,7 +550,53 @@ def selftest():
         b = spectrum(tone)
         assert len(b) == BANDS and b.index(max(b)) == next(i for i in range(BANDS) if 40 * 400 ** ((i + 1) / BANDS) > 1000)
     assert rms(b"") == 0 and abs(rms(array.array("h", [32767, -32767]).tobytes()) - 1) < 0.001
+    selftest_dongle()
     print("selftest ok")
+
+
+def selftest_dongle():
+    """The dongle's frames and replies, captured from an AK820 Pro (firmware 1.14, dongle 1.38)."""
+    import socket
+    red = dongle_frame(0x05, light_packet(1, (255, 0, 0), False, 5, 3, 0)[:16])
+    assert red == bytes.fromhex("05100001ff00000000000000050300 0000aa55".replace(" ", "")).ljust(31, b"\0") + b"\x1c"
+    clock = dongle_frame(0x0C, dongle_time(time.struct_time((2026, 12, 26, 17, 19, 54, 5, 360, 0))))
+    assert clock == bytes.fromhex("0c100000015a1a0c1a111336000600 0000aa55".replace(" ", "")).ljust(31, b"\0") + b"\x16"
+    info = bytes.fromhex("0200004030000045 0c09801401ffff".replace(" ", "")).ljust(31, b"\0") + b"\x5f"
+    ack = b"\x05\x10".ljust(31, b"\0") + b"\x15"
+
+    here, there = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    d = Dongle(os.dup(here.fileno()))
+    old = b"\x02".ljust(31, b"\0") + b"\x02"
+    there.send(old)                             # queued before the command: must be dropped, not taken as the reply
+    replies = iter([[b"\x05\x10".ljust(32, b"\0")],  # bad checksum -> sent again
+                    [dongle_frame(0x20), ack]])        # someone else's reply first, then ours
+    seen = []
+
+    def keyboard():
+        for answers in replies:
+            seen.append(there.recv(64))
+            for a in answers:
+                there.send(a)
+    import threading
+    t = threading.Thread(target=keyboard)
+    t.start()
+    d.set_mode(1, (255, 0, 0))
+    t.join()
+    assert seen == [b"\0" + red] * 2
+    replies = iter([[info]])
+    t = threading.Thread(target=keyboard)
+    t.start()
+    assert d.info() == (0x0C45, 0x8009, 0x0114)
+    t.join()
+    for call in (d.sync_time, lambda: d.set_keys({}), lambda: d.upload_screen(b""), lambda: d.live({})):
+        try:
+            call()
+            raise AssertionError("expected an error")
+        except SystemExit as e:
+            assert ("did not answer" if call == d.sync_time else "USB cable") in str(e), e
+    d.close()
+    here.close()
+    there.close()
 
 
 if __name__ == "__main__":

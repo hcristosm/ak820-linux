@@ -24,8 +24,8 @@ chmod +x ak820-x86_64.AppImage
 ```
 
 That's it: Python, Qt and everything else are inside the AppImage. The first time, it asks for your password
-once so your user can open the keyboard (it installs a udev rule). Connect the keyboard with the USB cable;
-the 2.4 GHz dongle and Bluetooth are not supported.
+once so your user can open the keyboard (it installs a udev rule). Connect the keyboard with the USB cable, or
+through its [2.4 GHz dongle](#24-ghz-dongle) for effects and the clock. Bluetooth is not supported.
 
 Runs on x86_64 distros with glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36, Linux Mint 21 and
 anything newer. Want it in your app menu? [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) or
@@ -48,6 +48,18 @@ Settings are remembered between runs, in `~/.config/ak820/config.json`. In **Pro
 sidebar), type a name and Save; Load fills in the pages and applies the profile's lighting (the screen image is
 remembered but not re-sent, since uploads are slow); Delete asks first.
 
+### 2.4 GHz dongle
+
+With the switch on 2.4G and the dongle plugged in, the same commands and the GUI work without the cable. The cable
+is used when both are there.
+
+| | USB cable | 2.4 GHz dongle |
+|---|---|---|
+| Lighting effects, clock, `ak820 info` | yes | yes |
+| Per-key colors, screen images, music mode | yes | no |
+
+Upgrading from 0.3.3 or older: run `ak820 setup` once more, so the udev rule also covers the dongle.
+
 ## Tested on
 
 | Distro | How | Version |
@@ -63,6 +75,7 @@ worked, so this table can grow.
 | Keyboard | USB ID | Status |
 |---|---|---|
 | AJAZZ AK820 Pro, wired USB | `0c45:8009` | effects, per-key colors, screen GIF and clock verified on the keyboard |
+| AJAZZ AK820 Pro, 2.4 GHz dongle | `0c45:fdfd` | effects and clock accepted by the keyboard (firmware 1.14, dongle 1.38) |
 | AK820 variant | `0c45:800a` | listed by the vendor software, untested |
 
 ## Command line
@@ -79,6 +92,7 @@ ak820 time                                    # sync the clock
 ak820 music -g 1.5                            # react to the system audio until Ctrl-C; -g = sensitivity
 ak820 music --style spectrum --colors rainbow # styles: meter center spectrum pulse
 ak820 music --style pulse --colors ff0080-00ffff   # colors: classic, rainbow, or two colors
+ak820 info                                    # cable or dongle, and the keyboard's firmware version
 ak820 setup                                   # install the udev rule (only needed once)
 ak820 --version
 ```
@@ -91,8 +105,9 @@ Direction `0` = left→right / down, `1` = right→left / up. Rolling moves hori
 
 - **`no permission to open /dev/hidraw…`**: run `ak820 setup` (`./ak820-x86_64.AppImage setup`), or accept
   the GUI's offer. Unplug and replug the keyboard if it still fails.
-- **`AK820 interface … not found`**: use the USB cable (not the dongle or Bluetooth) and check that `lsusb`
-  lists `0c45:8009`.
+- **`AK820 interface … not found`**: use the USB cable or the dongle (not Bluetooth) and check that `lsusb`
+  lists `0c45:8009` (cable) or `0c45:fdfd` (dongle).
+- **`the keyboard did not answer through the dongle`**: set the keyboard's switch to 2.4G and press a key to wake it.
 - **The AppImage doesn't start and mentions FUSE**: install your distro's `fuse3` package, or run it with
   `--appimage-extract-and-run`.
 - **Music mode stays dark**: it needs `parec` (package `pulseaudio-utils`; works with PipeWire too) and
@@ -141,7 +156,9 @@ Qt? The Tkinter version lives on the [`tk-gui`](https://github.com/hcristosm/ak8
 ## How it works
 
 The USB protocol was recovered by reverse engineering the vendor's Windows configurator; it is written up in
-[docs/PROTOCOL.md](docs/PROTOCOL.md). Not implemented: key remapping, macros, and wireless (2.4 GHz) mode.
+[docs/PROTOCOL.md](docs/PROTOCOL.md). The dongle's protocol was documented first by
+[ak820-mac](https://github.com/gha-projects/ak820-mac) and [ak820ctl](https://github.com/DarkTiengo/ak820ctl).
+Not implemented: key remapping and macros.
 Music styles are this project's own, not the vendor's.
 
 ## License

@@ -21,3 +21,24 @@ after each header (`04 18` answers `04 18 00 01`).
 
 Mode numbers and per-key indices come from the vendor's default effect table and `rgb-keyboard.xml`;
 both are in [`ak820.py`](../ak820.py).
+
+## 2.4 GHz dongle
+
+The receiver is `0c45:fdfd`. It has no feature reports: commands are 32-byte output reports (no report ID) on
+**interface 3**, usage page `0xff60`, and there is no begin/end session.
+
+`[0]` op, `[1]` data length, `[2]` chunk number, `[3..30]` up to 28 data bytes, `[31]` sum of bytes 0-30 modulo 256
+
+The keyboard answers in about 15 ms with a report that repeats bytes 0 and 2. No answer means it is asleep, off or
+not in 2.4G mode. Every open handle receives every reply.
+
+| Op | Function | Data |
+|---|---|---|
+| `02` | info | none. Reply: `[7..8]` vendor ID, `[9..10]` product ID, `[11..12]` firmware version, little-endian |
+| `05` | lighting effect | the first 16 bytes of the cable's packet (they already end in `AA 55`) |
+| `0C` | clock | the first 14 bytes of the cable's packet, then `AA 55` |
+| `20` | status | `[1]` = 1, no data. Reply `[3]` is meant to be the battery level, but it was always `FF` on the keyboard tested |
+
+Checked on an AK820 Pro with firmware 1.14 and dongle version 1.38. The frame format comes from
+[ak820-mac](https://github.com/gha-projects/ak820-mac/blob/main/docs/receptor-24g.md) and
+[ak820ctl](https://github.com/DarkTiengo/ak820ctl), which also describe key remapping and macros through the dongle.
