@@ -169,6 +169,8 @@ Music styles are this project's own, not the vendor's.
 
 - [@arthur4002](https://github.com/arthur4002): Telegram WebM stickers and the animated preview
   ([#2](https://github.com/hcristosm/ak820-linux/pull/2))
+- [@anoguermu](https://github.com/anoguermu): music mode on the web-driver firmware
+  ([#3](https://github.com/hcristosm/ak820-linux/pull/3))
 
 ## License
 
