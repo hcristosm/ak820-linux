@@ -27,7 +27,8 @@ if command -v ldconfig >/dev/null && ! ldconfig -p | grep -q 'libxcb-cursor\.so\
     echo "         Debian/Ubuntu: sudo apt install libxcb-cursor0   Fedora/Arch: install xcb-util-cursor"
 fi
 mkdir -p "$DEST" "$HOME/.local/bin" "$APPS"
-cp "$SRC/ak820.py" "$SRC/ak820_gui.py" "$SRC/ak820.png" "$DEST/"
+cp "$SRC/ak820.py" "$SRC/ak820_gui.py" "$SRC/ak820_widgets.py" "$SRC/ak820.png" "$DEST/"
+cp -r "$SRC/fonts" "$SRC/pictures" "$DEST/"
 ln -sf "$DEST/ak820.py" "$HOME/.local/bin/ak820"
 ln -sf "$DEST/ak820_gui.py" "$HOME/.local/bin/ak820-gui"
 sed "s|@DEST@|$DEST|g" "$SRC/ak820.desktop" > "$APPS/ak820.desktop"

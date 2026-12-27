@@ -1,71 +1,23 @@
 #!/usr/bin/env python3
-"""Qt GUI for ak820.py: effects, per-key colors, screen image and clock."""
-import json, os, sys, threading
+"""Qt GUI for ak820.py: effects, per-key colors, screen image, clock and music, around a drawing of the keyboard."""
+import json, math, os, random, sys, threading, time
 
-from PySide6.QtCore import Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QFileDialog,
-                               QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QMainWindow, QMessageBox,
-                               QProgressBar, QPushButton, QRadioButton, QSlider, QStackedWidget, QVBoxLayout,
-                               QWidget)
+from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPixmap, QShortcut
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QFileDialog, QGridLayout, QHBoxLayout,
+                               QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 import ak820
+import ak820_widgets as ui
 
-# keyboard drawing: rows break after ak820.ROW_ENDS; widths in key units (default 1)
-WIDTH = dict(backspace=2, tab=1.5, backslash=1.5, capslock=1.75, enter=2.25, lshift=2.25, rshift=1.75,
-             lctrl=1.25, win=1.25, lalt=1.25, space=6.25)
-LABEL = dict(grave="`", minus="-", equal="=", lbracket="[", rbracket="]", backslash="\\", semicolon=";",
-             quote="'", comma=",", period=".", slash="/", up="↑", down="↓", left="←", right="→",
-             backspace="Back", capslock="Caps", lshift="Shift", rshift="Shift", lctrl="Ctrl",
-             rctrl="Ctrl", lalt="Alt", ralt="Alt", delete="Del", pgup="PgUp", pgdn="PgDn")
-U, GAP, PAD = 40, 3, 12  # pixels per key unit, gap between keys, keyboard card padding
 FITS = ("crop", "pad")
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "ak820", "config.json")
-
-BG, SURFACE, FG, ACCENT = "#16181d", "#1f2229", "#e6e6e6", "#22d3ee"
-HOVER, LINE, MUTED = "#2a2e37", "#2e323b", "#8a8f98"
-QSS = f"""
-QWidget {{ background: {BG}; color: {FG}; font-size: 10pt; }}
-QLabel, QCheckBox, QRadioButton, QSlider {{ background: transparent; }}
-QLabel#title {{ font-size: 18pt; font-weight: bold; }}
-QLabel#brand {{ font-size: 14pt; font-weight: bold; color: {ACCENT}; padding: 4px 8px 12px; }}
-QLabel#muted {{ color: {MUTED}; }}
-QLabel#preview {{ background: black; border-radius: 12px; }}
-QFrame#side, QFrame#card {{ background: {SURFACE}; }}
-QFrame#card {{ border-radius: 12px; }}
-QListWidget {{ background: transparent; border: none; outline: 0; font-size: 11pt; }}
-QListWidget::item {{ padding: 10px; border-radius: 8px; }}
-QListWidget::item:hover {{ background: {HOVER}; }}
-QListWidget::item:selected {{ background: {BG}; color: {ACCENT}; }}
-QPushButton {{ background: {HOVER}; border: 1px solid {LINE}; border-radius: 8px; padding: 6px 14px; }}
-QPushButton:hover {{ border-color: {ACCENT}; }}
-QPushButton:checked {{ background: {BG}; border: 2px solid {ACCENT}; color: {ACCENT}; }}
-QPushButton:disabled {{ color: {MUTED}; border-color: {SURFACE}; }}
-QPushButton#accent {{ background: {ACCENT}; color: {BG}; border: none; font-weight: bold; padding: 8px 22px; }}
-QPushButton#accent:hover {{ background: #67e8f9; }}
-QPushButton#accent:disabled {{ background: {LINE}; color: {MUTED}; }}
-QPushButton#mode {{ min-height: 44px; }}
-QPushButton#key {{ padding: 0; border-radius: 6px; font-size: 8pt; }}
-QPushButton#swatch {{ min-width: 44px; max-width: 44px; min-height: 26px; max-height: 26px; padding: 0; }}
-QFrame#side QPushButton {{ padding: 6px 4px; }}
-QComboBox {{ background: {BG}; border: 1px solid {LINE}; border-radius: 8px; padding: 5px 8px; }}
-QComboBox QAbstractItemView {{ background: {SURFACE}; selection-background-color: {ACCENT}; selection-color: {BG}; }}
-QSlider::groove:horizontal {{ height: 6px; background: {LINE}; border-radius: 3px; }}
-QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 3px; }}
-QSlider::sub-page:horizontal:disabled {{ background: {LINE}; }}
-QSlider::handle:horizontal {{ background: {FG}; width: 16px; margin: -5px 0; border-radius: 8px; }}
-QSlider::handle:horizontal:disabled {{ background: {MUTED}; }}
-QCheckBox::indicator, QRadioButton::indicator {{ width: 16px; height: 16px; border: 1px solid {MUTED}; background: {BG}; }}
-QCheckBox::indicator {{ border-radius: 4px; }}
-QRadioButton::indicator {{ border-radius: 8px; }}
-QCheckBox::indicator:checked, QRadioButton::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
-QCheckBox::indicator:disabled {{ border-color: {LINE}; }}
-QCheckBox::indicator:checked:disabled {{ background: {MUTED}; border-color: {MUTED}; }}
-QCheckBox:disabled, QRadioButton:disabled, QLabel:disabled {{ color: {MUTED}; }}
-QStatusBar {{ background: {SURFACE}; color: {MUTED}; }}
-QProgressBar {{ background: {LINE}; border: none; border-radius: 4px; max-height: 8px; min-width: 160px; }}
-QProgressBar::chunk {{ background: {ACCENT}; border-radius: 4px; }}
-"""
+PICTURES = os.path.join(os.path.dirname(os.path.realpath(__file__)), "pictures")
+INCLUDED = (("logo.gif", "Logo"), ("dunes.gif", "Dunes"), ("stars.gif", "Stars"), ("terminal.gif", "Terminal"),
+            ("test-card.png", "Test card"))
+KEY_NAME = {i: n for n, i in ak820.KEYS.items()}
+LIGHT, PAINT, MUSIC, SCREEN = range(4)  # tabs
 
 
 def hexs(rgb):
@@ -93,31 +45,50 @@ def save_config(cfg, path):
     os.replace(path + ".tmp", path)  # never leave a half-written config
 
 
-def hbox(*widgets):
+def row(*widgets, spacing=8):
     h = QHBoxLayout()
     h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(spacing)
     for w in widgets:
         h.addWidget(w)
     h.addStretch()
     return h
 
 
-def card(layout):
-    f = QFrame(objectName="card")
-    layout.addWidget(f)
-    return f
+def form(*rows):
+    """A page of labelled rows: (label text, layout or widget). Returns (page, labels)."""
+    w = QWidget()
+    g = QGridLayout(w)
+    g.setContentsMargins(0, 0, 0, 0)
+    g.setHorizontalSpacing(16)
+    g.setVerticalSpacing(8)
+    labels = []
+    for i, (text, item) in enumerate(rows):
+        labels.append(QLabel(text))
+        g.addWidget(labels[-1], i, 0)
+        if isinstance(item, QWidget):
+            g.addWidget(item, i, 1)
+        else:
+            g.addLayout(item, i, 1)
+        g.setRowMinimumHeight(i, 34)
+    g.setRowStretch(len(rows), 1)
+    g.setColumnStretch(1, 1)
+    return w, labels
 
 
-def slider(value):
-    s = QSlider(Qt.Horizontal, minimum=0, maximum=5, value=value)
-    s.setFixedWidth(240)
-    n = QLabel(str(value))
-    s.valueChanged.connect(n.setNum)
-    return s, n
+def to_saved(path):
+    """Included pictures are saved by name: their folder changes every time the AppImage runs."""
+    return "included:" + os.path.basename(path) if path and os.path.dirname(path) == PICTURES else path
 
 
-def swatch(btn, rgb):
-    btn.setStyleSheet(f"QPushButton {{ background: {hexs(rgb)}; }} QPushButton:disabled {{ background: {LINE}; }}")
+def from_saved(path):
+    if path and path.startswith("included:"):
+        path = os.path.join(PICTURES, os.path.basename(path[9:]))
+    return path if path and os.path.exists(path) else None
+
+
+def soft(text, **kw):
+    return QLabel(text, objectName="soft", **kw)
 
 
 class App(QMainWindow):
@@ -129,131 +100,203 @@ class App(QMainWindow):
         app = QApplication.instance()
         app.setApplicationName("ak820")  # X11 WM_CLASS; must match StartupWMClass in ak820.desktop
         app.setDesktopFileName("ak820")  # Wayland app_id, same purpose
-        app.setStyle("Fusion")  # same look on every desktop; QSS does the rest
-        app.setStyleSheet(QSS)
-        pal = app.palette()  # Fusion draws the combobox arrow with these
-        pal.setColor(QPalette.Button, QColor(BG))
-        pal.setColor(QPalette.ButtonText, QColor(FG))
-        app.setPalette(pal)
+        ui.style(app)
         self.busy, self.lighting, self.music_stop = False, "effect", None
         self.cfg_path, self.cfg = cfg_path, load_config(cfg_path)
         if not isinstance(self.cfg.get("profiles"), dict):
             self.cfg["profiles"] = {}
         self.setWindowTitle(f"AJAZZ AK820 Pro {ak820.__version__}")
-
-        side = QFrame(objectName="side")
-        side.setFixedWidth(200)
-        sv = QVBoxLayout(side)
-        sv.addWidget(QLabel("◆ AK820 Pro", objectName="brand"))
-        self.link = QLabel(objectName="muted")
-        sv.addWidget(self.link)
-        self.nav, self.stack = QListWidget(), QStackedWidget()
-        self.limited = {}  # command name -> action button of the pages that some connections can't do
-        sv.addWidget(self.nav)
-        for nav, title, fill, action, slot in (
-                ("✦  Effects", "Effects", self.fill_effects, "Apply", self.apply_effect),
-                ("⌨  Per-key colors", "Per-key colors", self.fill_keys, "Apply", self.apply_keys),
-                ("▣  Screen", "Screen", self.fill_screen, "Send to screen", self.apply_screen),
-                ("◷  Clock", "Clock", self.fill_clock, "Sync now", self.sync_clock),
-                ("♫  Music", "Music", self.fill_music, "Start", self.toggle_music)):
-            self.nav.addItem(nav)
-            self.stack.addWidget(self.page(title, fill, action, slot))
-        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
-        self.nav.setCurrentRow(0)
-        sv.addWidget(QLabel("Profile", objectName="muted"))
-        self.profile = QComboBox(editable=True)
-        self.profile.lineEdit().setPlaceholderText("name")
-        sv.addWidget(self.profile)
-        row = QHBoxLayout()
-        for txt, slot in (("Load", self.load_profile), ("Save", self.save_profile), ("Delete", self.delete_profile)):
-            b = QPushButton(txt)
-            b.clicked.connect(slot)
-            row.addWidget(b)
-        sv.addLayout(row)
+        self.link_name, self.missing, self.frames = None, (), []
+        self.hits, self.hit_count, self.phase, self.last_tick, self.live = [], 0, 0.0, time.monotonic(), None
+        self.grid = ak820.key_grid()
 
         body = QWidget()
-        h = QHBoxLayout(body)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(0)
-        h.addWidget(side)
-        h.addWidget(self.stack, 1)
+        v = QVBoxLayout(body)
+        v.setContentsMargins(28, 18, 28, 20)
+        v.setSpacing(10)
         self.setCentralWidget(body)
 
+        self.link = soft("")
+        self.clock_btn = QPushButton("Set clock", toolTip="Sets the keyboard's clock to this computer's time")
+        self.clock_btn.clicked.connect(self.sync_clock)
+        self.profile_btn, self.profile = ui.MenuButton("Profiles"), ""
+        self.profile_menu = QMenu(self.profile_btn)
+        self.profile_menu.aboutToShow.connect(self.fill_profiles)
+        self.profile_btn.setMenu(self.profile_menu)
+        head = row(QLabel("AK820 Pro", objectName="name"), self.link, spacing=12)
+        head.addWidget(self.clock_btn)
+        head.addWidget(self.profile_btn)
+        v.addLayout(head)
+
+        self.board = ui.Board()
+        self.board.pressed.connect(self.key_pressed)
+        v.addWidget(self.board, 1)
+
+        self.tabs, self.stack = QButtonGroup(self), QStackedWidget()
+        for i, name in enumerate(("Light", "Paint keys", "Music", "Screen")):
+            self.tabs.addButton(QPushButton(name, objectName="tab", checkable=True, cursor=Qt.PointingHandCursor), i)
+        self.tabs.idToggled.connect(lambda i, on: on and self.stack.setCurrentIndex(i))
+        bar = row(*self.tabs.buttons(), spacing=26)
+        self.msg = soft("", textFormat=Qt.PlainText, wordWrap=True, alignment=Qt.AlignRight | Qt.AlignVCenter)
+        bar.addWidget(self.msg, 20)
+        v.addLayout(bar)
+
+        self.go = ui.EnterKey()
+        self.go.clicked.connect(self.act)
+        for key in (Qt.Key_Return, Qt.Key_Enter):
+            QShortcut(QKeySequence(key), self, self.go.click)
+        self.why = soft("", wordWrap=True)  # why the button is off
+        self.why.setFixedWidth(self.go.width())
         self.bar = QProgressBar(textVisible=False)
-        self.statusBar().addPermanentWidget(self.bar)
+        self.bar.setFixedWidth(self.go.width())
+        self.bar.hide()
+        act = QVBoxLayout()
+        act.addStretch()
+        for w in (self.why, self.bar, self.go):
+            act.addWidget(w)
+        low = QHBoxLayout()
+        low.setSpacing(16)
+        low.addWidget(self.stack, 1)
+        low.addLayout(act)
+        v.addLayout(low)
+        for page in (self.light_page(), self.paint_page(), self.music_page(), self.screen_page()):
+            self.stack.addWidget(page)
+        self.stack.setFixedHeight(196)
+        self.stack.currentChanged.connect(self.tab_changed)
+        self.tabs.button(LIGHT).setChecked(True)
+
         self.done.connect(self.finish)
         self.denied.connect(self.offer_setup)
-        self.progress.connect(self.bar.setValue)
-        self.say("Ready.")
+        self.progress.connect(self.show_progress)
+        self.show_preview()
         self.update_link()
         self.link_timer = QTimer(self, interval=2000)  # follows the cable being plugged in or out
         self.link_timer.timeout.connect(self.update_link)
         self.link_timer.start()
-        self.refresh_profiles()
         if "last" in self.cfg:
             try:
                 self.set_state(self.cfg["last"])
             except Exception as e:  # a bad hand-edited value must not stop the app from opening
                 self.say(f"Ignored saved settings: {e}")
+        self.anim = QTimer(self, interval=40)
+        self.anim.timeout.connect(self.tick)
+        self.anim.start()
+        self.go.setFocus()
 
-    def page(self, title, fill, action, slot):
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(28, 24, 28, 24)
-        v.setSpacing(14)
-        v.addWidget(QLabel(title, objectName="title"))
-        fill(v)
-        v.addStretch()
-        b = QPushButton(action, objectName="accent")
-        for cmd, limited in (("keys", self.apply_keys), ("screen", self.apply_screen), ("music", self.toggle_music)):
-            if slot == limited:
-                self.limited[cmd] = b
-        b.clicked.connect(slot)
-        if slot == self.apply_screen:
-            self.show_preview()
-        v.addWidget(b, alignment=Qt.AlignRight)
-        return w
+    def picks(self, names, checked=0):
+        """A group of exclusive text buttons; ids follow the order of names."""
+        group = QButtonGroup(self)
+        for i, name in enumerate(names):
+            group.addButton(QPushButton(name, objectName="pick", checkable=True, cursor=Qt.PointingHandCursor), i)
+        group.button(checked).setChecked(True)
+        return group
 
     def say(self, msg):
-        self.statusBar().showMessage(msg)
+        self.msg.setText(msg)
 
+    # --- what the connection can do, and the button that acts ---
     def update_link(self):
         link = ak820.connection()
+        self.link_name = link
         self.link.setText({"cable": "USB cable", "web": "USB cable", "dongle": "2.4 GHz dongle"}.get(link, "Not connected"))
-        missing = {"web": ak820.WebKbd, "dongle": ak820.Dongle}.get(link, ak820.Kbd).MISSING
-        for cmd, b in self.limited.items():
-            running = self.music_stop and b is self.music_btn  # Stop must stay clickable
-            ready = cmd != "screen" or bool(self.frames)       # nothing to send until the preview has loaded
-            b.setEnabled(cmd not in missing and ready or bool(running))
-            b.setToolTip("" if cmd not in missing else "Needs the USB cable" if link == "dongle"
-                         else "Not supported on this keyboard's firmware yet")
+        self.missing = {"web": ak820.WebKbd, "dongle": ak820.Dongle}.get(link, ak820.Kbd).MISSING
+        self.update_action()
+
+    def update_action(self):
+        tab = self.stack.currentIndex()
+        cmd = {PAINT: "keys", MUSIC: "music", SCREEN: "screen"}.get(tab)
+        stop = tab == MUSIC and self.music_stop is not None  # Stop must stay clickable
+        why = ""
+        if self.music_stop and not stop:
+            why = "Stop the music first."
+        elif cmd in self.missing and not stop:
+            why = "Needs the USB cable." if self.link_name == "dongle" else "This keyboard's firmware can't do this yet."
+        ready = tab != SCREEN or bool(self.frames)  # nothing to send until the preview has loaded
+        self.go.setText("Stop" if stop else {MUSIC: "Start", SCREEN: "Send"}.get(tab, "Apply"))
+        self.go.setEnabled(stop or not why and ready and not self.busy)
+        self.clock_btn.setEnabled(not self.busy)
+        self.why.setText(why)
+        self.why.setVisible(bool(why))
+
+    def tab_changed(self, _):
+        self.update_action()
+        self.next_frame()
+
+    def act(self):
+        (self.apply_effect, self.apply_keys, self.toggle_music, self.apply_screen)[self.stack.currentIndex()]()
+
+    # --- the drawing ---
+    def tick(self):
+        now = time.monotonic()
+        self.phase += min(now - self.last_tick, 0.2) * (0.35 + self.speed.value() * 0.25)
+        self.last_tick = now
+        self.anim.setInterval(40 if self.isActiveWindow() or self.music_stop else 120)  # less work in the background
+        if self.isVisible() and not self.isMinimized():
+            self.board.show_light(self.light_now())
+
+    def light_now(self):
+        """{key name: rgb} the drawing shows: what the open tab would do, or the music that is playing."""
+        tab = self.stack.currentIndex()
+        if self.music_stop and self.live:
+            return {KEY_NAME[i]: tuple(c) for i, c in self.live.items()}
+        if tab == MUSIC:
+            return self.music_preview()
+        if tab == PAINT or tab == SCREEN and self.lighting == "keys":
+            k = self.key_bright.value() / 5
+            return {n: tuple(int(v * k) for v in c) for n, c in self.key_colors.items()}
+        mode, flags = ak820.MODES[self.mode_id()]
+        k = self.bright.value() / 5 if flags & 0x01 else 1
+        t, rgb = self.phase, self.color.value() if flags & 0x10 else None
+        self.hits = [h for h in self.hits if t - h[1] < ui.HIT_LIFE]
+        if mode in ui.TYPED and random.random() < 0.06:  # someone typing, so there is something to see
+            self.hit(random.choice(list(ui.KEYS)))
+        sign = -1 if self.dir_group.checkedId() == 1 else 1
+        return {n: tuple(int(v * k) for v in ui.effect_color(mode, n, t, rgb, self.hits, sign)) for n in ui.KEYS}
+
+    def music_preview(self):
+        t = time.monotonic()
+        beat = max(0.0, 1 - (t * 2 % 1) * 1.6)
+        bands = [max(0.0, (0.55 + 0.5 * math.sin(t * 5 + i * 1.7) * math.sin(t * 2.3 + i * 0.6)) * (1.1 - i / 30))
+                 for i in range(ak820.BANDS)]
+        o = self.music_opts
+        lit = ak820.render(o["style"], self.grid, o["colors"], 0.2 + 0.7 * beat, bands, (beat, int(t * 2) * 0.37 % 1))
+        return {KEY_NAME[i]: tuple(c) for i, c in lit.items()}
+
+    def hit(self, name):
+        self.hit_count += 1
+        self.hits.append((name, self.phase, self.hit_count))
+
+    def key_pressed(self, name):
+        if name == "screen":
+            self.tabs.button(SCREEN).setChecked(True)
+        elif self.stack.currentIndex() == PAINT:
+            self.paint_key(name)
+        elif self.stack.currentIndex() == LIGHT:
+            self.hit(name)
 
     # --- settings: "last" is restored on start, profiles are named snapshots of the same state ---
     def get_state(self):
-        return dict(mode=self.mode_id(), rainbow=self.rainbow.isChecked(), color=hexs(self.color),
+        return dict(mode=self.mode_id(), rainbow=self.color.value() is None, color=hexs(self.color.color),
                     brightness=self.bright.value(), speed=self.speed.value(), direction=self.dir_group.checkedId(),
                     keys={n: hexs(c) for n, c in self.key_colors.items()}, key_brightness=self.key_bright.value(),
-                    lighting=self.lighting, image=self.image_path, fit=self.fit(), webm_bg=hexs(self.webm_bg),
+                    lighting=self.lighting, image=to_saved(self.image_path), fit=self.fit(), webm_bg=hexs(self.webm_bg),
                     music=dict(style=self.music_style.checkedId(), palette=self.music_pal.checkedId(),
                                colors=[hexs(c) for c in self.music_colors], sensitivity=self.music_sens.value()))
 
     def set_state(self, st):
         (self.modes.button(st.get("mode", 11)) or self.modes.button(11)).setChecked(True)
-        self.rainbow.setChecked(st.get("rainbow", True))
-        self.color = ak820.hexrgb(st.get("color", "#ff0000"))
-        swatch(self.color_btn, self.color)
+        self.color.set(ak820.hexrgb(st.get("color", "#ff0000")), st.get("rainbow", True))
         self.bright.setValue(st.get("brightness", 5))
         self.speed.setValue(st.get("speed", 3))
         self.dir_group.button(1 if st.get("direction") == 1 else 0).setChecked(True)
         self.key_bright.setValue(st.get("key_brightness", 5))
         for n, c in st.get("keys", {}).items():
-            if n in self.keys:
+            if n in self.key_colors:
                 self.paint_key(n, ak820.hexrgb(c))
         self.lighting = st.get("lighting", "effect")
         self.fit_group.button(FITS.index(st["fit"]) if st.get("fit") in FITS else 0).setChecked(True)
         self.webm_bg = ak820.hexrgb(st.get("webm_bg", "#000000"))
-        img = st.get("image")
-        self.image_path = img if img and os.path.exists(img) else None
+        self.image_path = from_saved(st.get("image"))
         self.show_preview()
         self.update_effect_controls()
         m = st.get("music", {})
@@ -274,34 +317,50 @@ class App(QMainWindow):
         self.persist()
         super().closeEvent(e)
 
-    def refresh_profiles(self, name=""):
-        self.profile.clear()
-        self.profile.addItems(sorted(self.cfg["profiles"]))
-        self.profile.setCurrentText(name)
+    def fill_profiles(self):
+        m = self.profile_menu
+        m.clear()
+        for name in sorted(self.cfg["profiles"]):
+            m.addAction(name, lambda n=name: self.load_profile(n))
+        if self.cfg["profiles"]:
+            m.addSeparator()
+        if self.profile in self.cfg["profiles"]:
+            m.addAction(f"Save changes to {self.profile}", lambda: self.save_profile(self.profile))
+            m.addAction(f"Delete {self.profile}…", self.delete_profile)
+        m.addAction("Save as new profile…", self.save_profile_as)
 
-    def save_profile(self):
-        name = self.profile.currentText().strip()
-        if not name:
-            return self.say("Type a profile name first.")
+    def set_profile(self, name):
+        self.profile = name
+        self.profile_btn.setText((name if len(name) <= 24 else name[:23] + "…").replace("&", "&&") or "Profiles")
+
+    def save_profile_as(self):
+        name, ok = QInputDialog.getText(self, "Save profile", "Name of the new profile:")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if name in self.cfg["profiles"] and QMessageBox.question(
+                self, "Save profile", f"Replace the profile '{name}'?") != QMessageBox.Yes:
+            return
+        self.save_profile(name)
+
+    def save_profile(self, name):
         self.cfg["profiles"][name] = self.get_state()
         self.persist()
-        self.refresh_profiles(name)
+        self.set_profile(name)
         self.say(f"Profile '{name}' saved.")
 
-    def load_profile(self):
-        st = self.cfg["profiles"].get(self.profile.currentText())
-        if not st:
-            return self.say("Pick a saved profile.")
-        self.set_state(st)
+    def load_profile(self, name):
+        self.set_state(self.cfg["profiles"][name])
+        self.set_profile(name)
         (self.apply_keys if self.lighting == "keys" else self.apply_effect)()  # screen is not re-sent (slow)
 
     def delete_profile(self):
-        name = self.profile.currentText()
-        if name in self.cfg["profiles"] and QMessageBox.question(
-                self, "Delete profile", f"Delete profile '{name}'?") == QMessageBox.Yes:
+        name = self.profile
+        if QMessageBox.question(self, "Delete profile", f"Delete profile '{name}'?") == QMessageBox.Yes:
             del self.cfg["profiles"][name]
             self.persist()
-            self.refresh_profiles()
+            self.set_profile("")
+            self.say(f"Profile '{name}' deleted.")
 
     def pick_color(self, rgb, title):
         c = QColorDialog.getColor(QColor(*rgb), self, title)
@@ -310,10 +369,10 @@ class App(QMainWindow):
     # --- device work runs in a thread; results come back through the done/progress signals ---
     def run(self, label, fn):
         if self.busy:
-            return
+            return self.say("Stop the music first." if self.music_stop else "Still working on the last thing, try again soon.")
         self.busy = True
         self.say(label + "…")
-        self.bar.setValue(0)
+        self.update_action()
 
         def work():
             try:
@@ -339,6 +398,7 @@ class App(QMainWindow):
             return
         self.busy = True
         self.say("Setting up keyboard access…")
+        self.update_action()
 
         def work():
             try:
@@ -351,117 +411,83 @@ class App(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def finish(self, msg):
-        if self.music_stop:
-            self.music_stop = None
-            self.music_btn.setText("Start")
+        self.music_stop = self.live = None
         self.busy = False
-        self.bar.setValue(100)
+        self.bar.hide()
         self.say(msg)
+        self.update_action()
 
-    # --- Effects ---
-    def fill_effects(self, v):
-        grid = QGridLayout()
-        grid.setSpacing(8)
-        v.addLayout(grid)
+    # --- Light ---
+    def light_page(self):
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 4, 0, 0)
+        h.setSpacing(22)
         self.modes = QButtonGroup(self)
-        for i, (name, _) in ak820.MODES.items():
-            b = QPushButton(name.title(), objectName="mode", checkable=True)
-            self.modes.addButton(b, i)
-            grid.addWidget(b, i // 5, i % 5)
+        for title, names in ui.GROUPS:
+            g = QGridLayout()
+            g.setSpacing(2)
+            g.addWidget(QLabel(title, objectName="group"), 0, 0, 1, 2)
+            for i, name in enumerate(names):
+                b = QPushButton(ui.NICE.get(name, name.title()), objectName="pick", checkable=True,
+                                cursor=Qt.PointingHandCursor)
+                self.modes.addButton(b, ak820.MODE_BY_NAME[name])
+                g.addWidget(b, 1 + i % 5, i // 5)
+            g.setRowStretch(6, 1)
+            h.addLayout(g)
         self.modes.button(11).setChecked(True)  # vendor default_mode="11"
-        self.modes.buttonClicked.connect(lambda _: self.update_effect_controls())
-
-        self.color = (255, 0, 0)
-        self.color_btn = QPushButton(objectName="swatch")
-        swatch(self.color_btn, self.color)
-        self.color_btn.clicked.connect(self.pick_effect_color)
-        self.rainbow = QCheckBox("Rainbow", checked=True)
-        self.rainbow.toggled.connect(lambda _: self.update_effect_controls())
-        self.bright, bn = slider(5)
-        self.speed, sn = slider(3)
-        self.dir_group = QButtonGroup(self)
-        for i, t in enumerate(("→ / ↓", "← / ↑")):
-            self.dir_group.addButton(QPushButton(t, checkable=True), i)
-        self.dir_group.button(0).setChecked(True)
-
-        form = QGridLayout(card(v))
-        form.setContentsMargins(18, 16, 18, 16)
-        form.setVerticalSpacing(12)
-        for r, (txt, row) in enumerate((("Color", hbox(self.color_btn, self.rainbow)),
-                                        ("Brightness", hbox(self.bright, bn)), ("Speed", hbox(self.speed, sn)),
-                                        ("Direction", hbox(*self.dir_group.buttons())))):
-            form.addWidget(QLabel(txt), r, 0)
-            form.addLayout(row, r, 1)
+        self.modes.idToggled.connect(lambda _, on: on and self.update_effect_controls())
+        self.color = ui.ColorRow(lambda c: self.pick_color(c, "Effect color"), rainbow=True)
+        self.color.set((255, 0, 0), rainbow=True)
+        self.bright, self.speed = ui.Level(5, "Brightness"), ui.Level(3, "Speed")
+        self.dir_group = self.picks(("Forward", "Backward"))
+        page, self.effect_labels = form(("Color", self.color), ("Brightness", self.bright), ("Speed", self.speed),
+                                        ("Direction", row(*self.dir_group.buttons(), spacing=2)))
+        h.addWidget(page, 1)
         self.update_effect_controls()
+        return w
 
     def mode_id(self):
         return self.modes.checkedId()
 
     def update_effect_controls(self):
         flags = ak820.MODES[self.mode_id()][1]
-        self.rainbow.setEnabled(bool(flags & 0x20))
-        self.color_btn.setEnabled(bool(flags & 0x10 and not (flags & 0x20 and self.rainbow.isChecked())))
-        self.bright.setEnabled(bool(flags & 0x01))
-        self.speed.setEnabled(bool(flags & 0x02))
-        for b in self.dir_group.buttons():
-            b.setEnabled(bool(flags & 0x0C))  # 0x04 horizontal, 0x08 vertical (Scrolling)
-
-    def pick_effect_color(self):
-        c = self.pick_color(self.color, "Effect color")
-        if c:
-            self.color = c
-            swatch(self.color_btn, c)
+        uses = (flags & 0x10, flags & 0x01, flags & 0x02, flags & 0x0C)  # 0x04 horizontal, 0x08 vertical (Scrolling)
+        for label, on in zip(self.effect_labels, uses):
+            label.setEnabled(bool(on))
+        for w, on in ((self.color, uses[0]), (self.bright, uses[1]), (self.speed, uses[2]),
+                      *((b, uses[3]) for b in self.dir_group.buttons())):
+            w.setEnabled(bool(on))
+        names = ("Down", "Up") if flags & 0x08 else ("Right", "Left") if flags & 0x04 else ("Forward", "Backward")
+        for b, name in zip(self.dir_group.buttons(), names):
+            b.setText(name)
+        self.hits = []
 
     def apply_effect(self):
         mode, flags = self.mode_id(), ak820.MODES[self.mode_id()][1]
-        rgb = None if (flags & 0x20 and self.rainbow.isChecked()) or not flags & 0x10 else self.color
-        args = (mode, rgb, self.bright.value(), self.speed.value(), self.dir_group.checkedId())
+        args = (mode, self.color.value() if flags & 0x10 else None, self.bright.value(), self.speed.value(),
+                self.dir_group.checkedId())
         self.lighting = "effect"
-        self.run("Effect " + ak820.MODES[mode][0], lambda kb: kb.set_mode(*args))
+        name = ak820.MODES[mode][0]
+        self.run("Effect " + ui.NICE.get(name, name.title()), lambda kb: kb.set_mode(*args))
 
-    # --- Per-key colors ---
-    def fill_keys(self, v):
-        self.paint = (255, 0, 0)
-        self.key_colors = {}
-        self.paint_btn = QPushButton(objectName="swatch")
-        swatch(self.paint_btn, self.paint)
-        self.paint_btn.clicked.connect(self.pick_paint)
-        all_btn = QPushButton("Paint all")
-        all_btn.clicked.connect(self.paint_all)
-        self.key_bright, kn = slider(5)
-        v.addLayout(hbox(QLabel("Brush"), self.paint_btn, all_btn, QLabel("   Brightness"), self.key_bright, kn))
-
-        board = card(v)
-        board.setFixedSize(16 * U + GAP + 2 * PAD, 6 * U + GAP + 2 * PAD)
-        self.keys = {}
-        x = y = 0
-        for name in ak820.KEYS:
-            w = WIDTH.get(name, 1) * U
-            b = QPushButton(LABEL.get(name, name.upper() if len(name) == 1 else name.title()), board,
-                            objectName="key")
-            b.setGeometry(int(PAD + x + GAP), PAD + y + GAP, int(w - GAP), U - GAP)
-            b.clicked.connect(lambda _=False, n=name: self.paint_key(n))
-            self.keys[name] = b
-            self.paint_key(name, (0, 0, 0))
-            x += w
-            if name in ak820.ROW_ENDS:
-                x, y = 0, y + U
-        v.addWidget(QLabel("Click a key to paint it with the brush color.", objectName="muted"))
-
-    def pick_paint(self):
-        c = self.pick_color(self.paint, "Brush color")
-        if c:
-            self.paint = c
-            swatch(self.paint_btn, c)
+    # --- Paint keys ---
+    def paint_page(self):
+        self.key_colors = {n: (0, 0, 0) for n in ui.KEYS}
+        self.brush = ui.ColorRow(lambda c: self.pick_color(c, "Brush color"))
+        self.key_bright = ui.Level(5, "Brightness")
+        fill, clear = QPushButton("Fill all keys"), QPushButton("Turn all off")
+        fill.clicked.connect(lambda: self.paint_all(self.brush.value()))
+        clear.clicked.connect(lambda: self.paint_all((0, 0, 0)))
+        return form(("Brush", self.brush), ("Brightness", self.key_bright),
+                    ("", row(fill, clear, soft("or click and drag over the keys above"))))[0]
 
     def paint_key(self, name, color=None):
-        color = color or self.paint
-        self.key_colors[name] = color
-        self.keys[name].setStyleSheet(f"background: {hexs(color)}; color: {'black' if sum(color) > 380 else 'white'};")
+        self.key_colors[name] = tuple(color or self.brush.value())
 
-    def paint_all(self):
-        for name in self.keys:
-            self.paint_key(name)
+    def paint_all(self, color):
+        for name in self.key_colors:
+            self.paint_key(name, color)
 
     def apply_keys(self):
         colors = {ak820.KEYS[n]: c for n, c in self.key_colors.items()}
@@ -470,7 +496,7 @@ class App(QMainWindow):
         self.run("Per-key colors", lambda kb: kb.set_keys(colors, b))
 
     # --- Screen ---
-    def fill_screen(self, v):
+    def screen_page(self):
         self.image_path = None
         self.frames, self.preview_id = [], 0
         self.loader = QThreadPool(self, maxThreadCount=1)
@@ -479,34 +505,48 @@ class App(QMainWindow):
         self.preview_timer.timeout.connect(self.next_frame)
         pick = QPushButton("Choose image, GIF or WebM…")
         pick.clicked.connect(self.pick_image)
-        self.image_lbl = QLabel(objectName="muted", textFormat=Qt.PlainText, wordWrap=True)
-        v.addWidget(pick, alignment=Qt.AlignLeft)
-        v.addWidget(self.image_lbl)
+        self.image_lbl = soft("", textFormat=Qt.PlainText, wordWrap=True)
+        self.included = []
+        for file, name in INCLUDED:
+            path = os.path.join(PICTURES, file)
+            b = QPushButton(objectName="thumb", icon=QIcon(QPixmap(path)), iconSize=QSize(44, 44), toolTip=name,
+                            accessibleName=name, cursor=Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, path=path: self.use_image(path))
+            self.included.append(b)
         self.preview = QLabel(objectName="preview", alignment=Qt.AlignCenter)
-        self.preview.setFixedSize(256, 256)
-        v.addWidget(self.preview)
-        self.stack.currentChanged.connect(self.next_frame)
-        self.fit_group = QButtonGroup(self)
-        for i, t in enumerate(("Crop to fill", "Fit with borders")):
-            self.fit_group.addButton(QRadioButton(t), i)
-        self.fit_group.button(0).setChecked(True)
+        self.preview.setFixedSize(184, 184)
+        self.fit_group = self.picks(("Crop to fill", "Fit with borders"))
         self.fit_group.buttonClicked.connect(lambda _: self.show_preview())
         self.webm_bg = (0, 0, 0)
-        self.bg_label = QLabel("WebM background")
-        self.bg_btn = QPushButton(objectName="swatch", accessibleName="WebM background")
+        self.bg_btn = ui.Swatch(self.webm_bg, "WebM background", checkable=False)
         self.bg_btn.clicked.connect(self.pick_background)
-        v.addLayout(hbox(*self.fit_group.buttons(), self.bg_label, self.bg_btn))
+        self.bg_label = QLabel("Background")
+        pick_row = row(pick, spacing=12)
+        pick_row.insertWidget(1, self.image_lbl, 10)
+        page, _ = form(("Picture", pick_row), ("Included", row(*self.included, spacing=4)),
+                       ("Fit", row(*self.fit_group.buttons(), self.bg_label, self.bg_btn, spacing=2)))
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 4, 0, 0)
+        h.setSpacing(22)
+        h.addWidget(self.preview, 0, Qt.AlignTop)
+        h.addWidget(page, 1)
+        return w
 
     def fit(self):
         return FITS[self.fit_group.checkedId()]
 
     def pick_image(self):
         p, _ = QFileDialog.getOpenFileName(
-            self, "Choose image, GIF or WebM", os.path.dirname(self.image_path or ""),
+            self, "Choose image, GIF or WebM", "" if to_saved(self.image_path) != self.image_path
+            else os.path.dirname(self.image_path or ""),
             "Screen files (*.gif *.png *.jpg *.jpeg *.bmp *.webp *.webm);;All files (*)")
         if p:
-            self.image_path = p
-            self.show_preview()
+            self.use_image(p)
+
+    def use_image(self, path):
+        self.image_path = path
+        self.show_preview()
 
     def pick_background(self):
         color = self.pick_color(self.webm_bg, "WebM background")
@@ -519,17 +559,17 @@ class App(QMainWindow):
         self.loader.clear()
         self.preview_timer.stop()
         self.frames = []
-        self.update_link()
+        self.update_action()
         self.preview.clear()
+        self.board.show_picture(None)
         webm = (self.image_path or "").lower().endswith(".webm")
         self.bg_label.setVisible(webm)
         self.bg_btn.setVisible(webm)
-        swatch(self.bg_btn, self.webm_bg)
+        self.bg_btn.set_rgb(self.webm_bg)
         if not self.image_path:
-            return self.image_lbl.setText("No file selected")
+            return self.image_lbl.setText("")
         if not self.busy:
-            self.bar.setValue(0)
-            self.say("Ready.")
+            self.say("")
         self.image_lbl.setText("Loading…")
         seq, path, fit = self.preview_id, self.image_path, self.fit()
         bg = self.webm_bg if webm else (0, 0, 0)
@@ -555,8 +595,8 @@ class App(QMainWindow):
         info = "1 frame" if len(frames) == 1 else f"{len(frames)} frames"
         if len(frames) > ak820.MAX_FRAMES:
             info = f"Only the first {ak820.MAX_FRAMES} frames will be sent"
-        self.image_lbl.setText(f"{os.path.basename(self.image_path)} — {info}")
-        self.update_link()
+        self.image_lbl.setText(f"{os.path.basename(self.image_path)}, {info}")
+        self.update_action()
         self.next_frame()
 
     def next_frame(self):
@@ -565,7 +605,9 @@ class App(QMainWindow):
             return
         data, ms = self.frames[self.frame_index]
         img = QImage(data, ak820.W, ak820.H, ak820.W * 2, QImage.Format_RGB16)
-        self.preview.setPixmap(QPixmap.fromImage(img).scaled(self.preview.size()))
+        pixmap = QPixmap.fromImage(img.copy())
+        self.preview.setPixmap(pixmap.scaled(self.preview.size()))
+        self.board.show_picture(pixmap)
         if len(self.frames) > 1:
             self.frame_index = (self.frame_index + 1) % len(self.frames)
             self.preview_timer.start(max(2, min(ms, 510)))
@@ -580,60 +622,48 @@ class App(QMainWindow):
             kb.upload_screen(blob, lambda i, n: self.progress.emit(int(100 * i / n)))
         self.run("Screen upload", job)
 
-    # --- Clock ---
-    def fill_clock(self, v):
-        v.addWidget(QLabel("Sets the keyboard screen clock to this computer's time.", objectName="muted"))
+    def show_progress(self, percent):
+        self.bar.setValue(percent)
+        self.bar.setVisible(self.busy)
 
+    # --- Clock ---
     def sync_clock(self):
         self.run("Clock", lambda kb: kb.sync_time())
 
     # --- Music ---
-    def fill_music(self, v):
-        v.addWidget(QLabel("Lights the keys to whatever this computer is playing.\n"
-                           "Your saved effect comes back by itself when you stop.", objectName="muted"))
-        self.music_style, self.music_pal = QButtonGroup(self), QButtonGroup(self)
-        for i, name in enumerate(ak820.STYLES):
-            self.music_style.addButton(QPushButton(name.title(), checkable=True), i)
-        for i, t in enumerate(("Classic", "Rainbow", "Custom")):
-            self.music_pal.addButton(QRadioButton(t), i)
-        self.music_style.button(0).setChecked(True)
-        self.music_pal.button(0).setChecked(True)
+    def music_page(self):
+        self.music_style = self.picks([s.title() for s in ak820.STYLES])
+        self.music_pal = self.picks(("Classic", "Rainbow", "Two colors"))
         self.music_colors = [(0, 255, 255), (255, 0, 255)]
-        self.music_swatches = [QPushButton(objectName="swatch") for _ in range(2)]
+        self.music_swatches = [ui.Swatch(c, n, checkable=False) for c, n in zip(self.music_colors, ("From", "To"))]
         for i, b in enumerate(self.music_swatches):
-            swatch(b, self.music_colors[i])
             b.clicked.connect(lambda _=False, i=i: self.pick_music_color(i))
-        self.music_sens, n = slider(2)
-        form = QGridLayout(card(v))
-        form.setContentsMargins(18, 16, 18, 16)
-        form.setVerticalSpacing(12)
-        colors_row = hbox(*self.music_pal.buttons(), *self.music_swatches)
-        colors_row.setSpacing(12)  # radio labels otherwise touch the next indicator
-        for r, (txt, row) in enumerate((("Style", hbox(*self.music_style.buttons())),
-                                        ("Colors", colors_row),
-                                        ("Sensitivity", hbox(self.music_sens, n)))):
-            form.addWidget(QLabel(txt), r, 0)
-            form.addLayout(row, r, 1)
-        v.addWidget(QLabel("Spectrum needs numpy. Changes apply while the music mode is running.", objectName="muted"))
-        self.music_style.buttonClicked.connect(self.update_music_opts)
-        self.music_pal.buttonClicked.connect(self.update_music_opts)
+        self.music_sens = ui.Level(2, "Sensitivity")
+        page, _ = form(("Style", row(*self.music_style.buttons(), spacing=2)),
+                       ("Colors", row(*self.music_pal.buttons(), *self.music_swatches, spacing=2)),
+                       ("Sensitivity", self.music_sens),
+                       ("", soft("The keys follow whatever this computer is playing. Your light comes back when you stop.",
+                                 wordWrap=True)))
+        self.music_style.idToggled.connect(self.update_music_opts)
+        self.music_pal.idToggled.connect(self.update_music_opts)
         self.music_sens.valueChanged.connect(self.update_music_opts)
         self.update_music_opts()
+        return page
 
     def update_music_opts(self, *_):
         pal = self.music_pal.checkedId()
-        for b in self.music_swatches:
-            b.setEnabled(pal == 2)
+        for b, c in zip(self.music_swatches, self.music_colors):
+            b.set_rgb(c)
+            b.setVisible(pal == 2)
         # replaced whole, so the music thread always reads a consistent dict
         self.music_opts = dict(style=ak820.STYLES[self.music_style.checkedId()],
-                               gain=(self.music_sens.value() + 1) / 3,  # slider 0..5 -> 0.33..2
+                               gain=(self.music_sens.value() + 1) / 3,  # level 0..5 -> 0.33..2
                                colors=(None, "rainbow", tuple(self.music_colors))[pal])
 
     def pick_music_color(self, i):
         c = self.pick_color(self.music_colors[i], "Music color")
         if c:
             self.music_colors[i] = c
-            swatch(self.music_swatches[i], c)
             self.update_music_opts()
 
     def toggle_music(self):
@@ -641,10 +671,18 @@ class App(QMainWindow):
             return self.music_stop.set()
         if self.busy:
             return
-        self.music_btn, stop = self.sender(), threading.Event()
-        self.music_stop = stop
-        self.music_btn.setText("Stop")
-        self.run("Music", lambda kb: ak820.music(kb, lambda: self.music_opts, stop.is_set))
+        stop = self.music_stop = threading.Event()
+        self.live = None
+
+        def job(kb):
+            send = kb.live
+
+            def live(colors):  # the drawing shows the same frames the keyboard gets
+                self.live = colors
+                send(colors)
+            kb.live = live
+            ak820.music(kb, lambda: self.music_opts, stop.is_set)
+        self.run("Music", job)
 
 
 def selftest():
@@ -652,18 +690,20 @@ def selftest():
     import tempfile
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     app = QApplication.instance() or QApplication([])
+    broken, sys.excepthook = [], lambda *e: broken.append(e) or sys.__excepthook__(*e)  # Qt swallows errors in slots
     ak820.connection = lambda: "cable"  # not whatever is plugged in while testing
     d = tempfile.mkdtemp()
     path = os.path.join(d, "config.json")
     a = App(path)
-    a.modes.button(10).setChecked(True); a.rainbow.setChecked(False); a.color = (1, 2, 3)
+    a.modes.button(10).setChecked(True); a.color.set((1, 2, 3))
     a.dir_group.button(1).setChecked(True)
-    a.paint = (9, 8, 7); a.paint_key("w"); a.lighting = "keys"
+    a.brush.set((9, 8, 7)); a.tabs.button(PAINT).setChecked(True); a.key_pressed("w"); a.lighting = "keys"
     a.webm_bg = (32, 48, 64)
     a.music_style.button(2).setChecked(True); a.music_pal.button(2).setChecked(True)
     a.music_colors = [(1, 1, 1), (2, 2, 2)]; a.music_sens.setValue(4); a.update_music_opts()
+    assert a.key_colors["w"] == (9, 8, 7) and a.color.value() == (1, 2, 3)
     assert a.music_opts == dict(style="spectrum", gain=5 / 3, colors=((1, 1, 1), (2, 2, 2)))
-    a.profile.setCurrentText("night"); a.save_profile()
+    a.save_profile("night")
     st = a.get_state()
     a.close()
     b = App(path)
@@ -674,15 +714,24 @@ def selftest():
     # a file that is not an image
     b.image_path = path
     b.show_preview()
-    send = b.limited["screen"]
+    b.tabs.button(SCREEN).setChecked(True)
+    send = b.go
     b.update_link()  # what the timer does every 2 s: must not enable Send while the preview loads
     assert not send.isEnabled()
     assert b.loader.waitForDone(5000)
     app.processEvents()
-    assert b.image_path is None and b.statusBar().currentMessage().startswith("Can't open image")
+    assert b.image_path is None and b.msg.text().startswith("Can't open image")
+    # the included pictures open, fit the screen as they are, and are saved without this run's folder
+    for button, (file, _) in zip(b.included, INCLUDED):
+        button.click()
+        assert b.loader.waitForDone(5000)
+        app.processEvents()
+        assert b.frames and b.get_state()["image"] == "included:" + file, file
+        b.set_state(b.get_state())
+        assert b.image_path == os.path.join(PICTURES, file)
+    assert from_saved("included:../ak820.py") is None
     # A stale decode must not replace the new selection. Upload the exact preview, even if the file changes.
     from PIL import Image
-    b.nav.setCurrentRow(2)
     b.image_path = os.path.join(d, "test.gif")
     Image.new("RGB", (4, 4), "red").save(b.image_path, save_all=True, duration=100,
                                         append_images=[Image.new("RGB", (4, 4), "blue")])
@@ -698,7 +747,7 @@ def selftest():
     send.click()
     del b.run
     assert sent == [ak820.screen_blob(b.frames)]
-    b.nav.setCurrentRow(0)
+    b.tabs.button(LIGHT).setChecked(True)
     assert not b.preview_timer.isActive()
     # keyboard missing: the error is shown and the app is not stuck busy
     real, ak820.connect = ak820.connect, lambda: sys.exit("AK820 not found")
@@ -708,7 +757,7 @@ def selftest():
             app.processEvents()
     finally:
         ak820.connect = real
-    assert b.statusBar().currentMessage() == "Error: AK820 not found", b.statusBar().currentMessage()
+    assert b.msg.text() == "Error: AK820 not found", b.msg.text()
     # no permission: setup is offered; declining leaves the error shown, accepting runs ak820.setup
     def denied():
         raise ak820.NoPermission("no permission to open /dev/hidraw7")
@@ -724,29 +773,37 @@ def selftest():
     finally:
         ak820.connect, ak820.setup, QMessageBox.question = real, real_setup, real_q
     assert asked == [1, 1] and ran == [1], (asked, ran)
-    assert b.statusBar().currentMessage().startswith("Keyboard access set up"), b.statusBar().currentMessage()
+    assert b.msg.text().startswith("Keyboard access set up"), b.msg.text()
     # music: Start runs until Stop, then the button and busy flag reset
     def fake_music(kb, opts, stop):
         assert opts()["style"] in ak820.STYLES
+        kb.live({1: (7, 7, 7)})
         while not stop():
             threading.Event().wait(0.01)
     real_music = ak820.music
-    ak820.connect = lambda: type("Kbd", (), dict(close=lambda self: None))()
+    ak820.connect = lambda: type("Kbd", (), dict(close=lambda self: None, live=lambda self, c: sent.append(c)))()
     ak820.music = fake_music
     try:
-        btn = b.stack.widget(4).findChild(QPushButton, "accent")
+        btn = b.go
+        b.tabs.button(MUSIC).setChecked(True)
         btn.click()
         assert btn.text() == "Stop" and b.busy
+        while not b.live:
+            app.processEvents()
+        assert b.light_now() == {"esc": (7, 7, 7)} and sent[-1] == {1: (7, 7, 7)}  # drawn and sent alike
+        b.tabs.button(LIGHT).setChecked(True)  # nothing else can be applied meanwhile
+        assert not btn.isEnabled() and b.why.text()
+        b.tabs.button(MUSIC).setChecked(True)
         ak820.connection = lambda: "dongle"  # cable pulled while music runs: Stop still works
         b.update_link()
         assert btn.isEnabled()
         btn.click()
         while b.busy:
             app.processEvents()
-        assert btn.text() == "Start" and b.statusBar().currentMessage() == "Music: done."
+        assert btn.text() == "Start" and b.msg.text() == "Music: done."
     finally:
         ak820.connect, ak820.music = real, real_music
-    b.frames = [(bytes(ak820.W * ak820.H * 2), 100)]  # a loaded preview
+    b.frames, b.frame_index = [(bytes(ak820.W * ak820.H * 2), 100)], 0  # a loaded preview
     # through the dongle only effects and the clock can be sent; the cable brings the rest back
     # (keys, screen, music)
     for link, text, on in (("dongle", "2.4 GHz dongle", (False, False, False)), ("web", "USB cable", (False, True, True)),
@@ -754,8 +811,42 @@ def selftest():
         ak820.connection = lambda link=link: link
         b.update_link()
         assert b.link.text() == text
-        enabled = [b.stack.widget(i).findChild(QPushButton, "accent").isEnabled() for i in range(5)]
-        assert enabled == [True, on[0], on[1], True, on[2]], (link, enabled)
+        enabled = []
+        for tab in (LIGHT, PAINT, SCREEN, MUSIC):
+            b.tabs.button(tab).setChecked(True)
+            enabled.append(b.go.isEnabled())
+            assert b.go.isEnabled() or b.why.text()
+        assert enabled == [True, *on], (link, enabled)
+    # every effect is on the page and can be drawn; so can every music style
+    assert sorted(b.modes.id(x) for x in b.modes.buttons()) == sorted(ak820.MODES)
+    b.tabs.button(LIGHT).setChecked(True)
+    for x in b.modes.buttons():
+        x.click()
+        b.hit("g")
+        b.phase += 0.1
+        lit = b.light_now()
+        assert set(lit) == set(ak820.KEYS) and all(0 <= v <= 255 for c in lit.values() for v in c), x.text()
+        assert (max(map(max, lit.values())) > 0) == (x.text() != "Off"), x.text()
+    b.tabs.button(MUSIC).setChecked(True)
+    for x in b.music_style.buttons():
+        x.click()
+        assert set(b.light_now()) == set(ak820.KEYS)
+    # the drawing: each key is where the mouse finds it
+    b.resize(b.minimumSizeHint())
+    b.show()
+    b.board.grab()
+    for n, r in ui.KEYS.items():
+        assert b.board.at(b.board.rect_of(r).center()) == n
+    # another color: cancelling keeps what was chosen
+    b.color.set((255, 0, 0), rainbow=True)
+    for answer, want in ((None, None), ((1, 2, 3), (1, 2, 3))):
+        b.color.pick = lambda c, answer=answer: answer
+        b.color.other.click()
+        assert b.color.value() == want, (b.color.value(), want)
+    # profile menu: load, save changes, delete
+    b.set_profile("night")
+    b.fill_profiles()
+    assert len([x for x in b.profile_menu.actions() if not x.isSeparator()]) == 4
     b.close()
     # a corrupted config is kept aside and the app starts with defaults
     with open(path, "w") as f:
@@ -766,7 +857,7 @@ def selftest():
     # bad values in the saved state are skipped instead of stopping the app from opening
     save_config(dict(profiles={}, last=dict(color="red", mode=None)), path)
     c = App(path)
-    assert c.statusBar().currentMessage().startswith("Ignored saved settings"), c.statusBar().currentMessage()
+    assert c.msg.text().startswith("Ignored saved settings"), c.msg.text()
     c.close()
     # valid JSON of the wrong shape is kept aside like a broken file
     with open(path, "w") as f:
@@ -778,6 +869,7 @@ def selftest():
     App(path).close()
     # X11 WM_CLASS comes from the application name; must match StartupWMClass in ak820.desktop
     assert app.applicationName() == "ak820", app.applicationName()
+    assert not broken
     print("gui selftest ok")
 
 

@@ -10,7 +10,7 @@ No Windows, no vendor software: one download that runs on any modern distro.
 [![Latest release](https://img.shields.io/github/v/release/hcristosm/ak820-linux?label=release)](https://github.com/hcristosm/ak820-linux/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/hcristosm/ak820-linux)](LICENSE)
 
-<img src="docs/screenshots/effects.png" height="320" alt="Effects page of the GUI">
+<img src="docs/screenshots/effects.png" height="320" alt="The app: a drawing of the keyboard showing the chosen light, with the controls below">
 <img src="docs/keyboard-screen.gif" height="320" alt="A GIF sent with ak820, playing on the keyboard's screen">
 
 </div>
@@ -34,19 +34,23 @@ your app menu? [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) or
 ## Features
 
 - **20 lighting effects** with color, rainbow, brightness, speed and direction
-- **Per-key colors**: click keys to paint them
-- **Screen**: preview and send images, GIFs and Telegram WebM stickers (up to 140 frames) to the 0.85" 128×128 display
+- **Per-key colors**: click or drag over the drawn keyboard to paint the keys
+- **Screen**: preview and send images, GIFs and Telegram WebM stickers (up to 140 frames) to the 0.85" 128×128 display.
+  Five pictures are included to try it out
 - **Clock**: sync the screen clock to your PC
 - **Music mode**: the keys react to whatever your PC is playing (level meter, center, spectrum or beat pulse)
 - **Profiles** in the GUI, and a command line for scripts
 
-| Per-key colors | Screen | Music |
+| Paint keys | Screen | Music |
 |---|---|---|
-| ![Per-key colors page](docs/screenshots/per-key.png) | ![Screen page](docs/screenshots/screen.png) | ![Music page](docs/screenshots/music.png) |
+| ![Paint keys tab](docs/screenshots/per-key.png) | ![Screen tab](docs/screenshots/screen.png) | ![Music tab](docs/screenshots/music.png) |
 
-Settings are remembered between runs, in `~/.config/ak820/config.json`. In **Profile** (bottom of the
-sidebar), type a name and Save; Load fills in the pages and applies the profile's lighting (the screen image is
-remembered but not re-sent, since uploads are slow); Delete asks first.
+Settings are remembered between runs, in `~/.config/ak820/config.json`. The **Profiles** menu saves
+all of them under a name. Picking a profile applies its lighting (the screen image is remembered but not re-sent, since
+uploads are slow).
+
+The drawing previews each effect before you apply it. The previews are approximations: the real animation runs inside the
+keyboard. In the app, `singleon` and `singleoff` are called Key on and Key off.
 
 ### 2.4 GHz dongle
 
@@ -66,7 +70,7 @@ Install `ffmpeg` with the `libvpx-vp9` decoder on your system for WebM support, 
 Other image formats work without FFmpeg.
 
 In **Screen**, choose the exported `.webm` file directly. Use **Crop to fill** or **Fit with borders** and
-pick a **WebM background** for transparent areas. Check the animation, then click **Send to screen** to replace
+pick a **Background** for transparent areas. Check the animation, then click **Send** to replace
 the current picture. The preview and upload use the same first 140 frames. The original file stays unchanged.
 
 ## Supported keyboards
@@ -175,3 +179,5 @@ Music styles are this project's own, not the vendor's.
 ## License
 
 MIT. Unofficial project, not affiliated with or endorsed by AJAZZ.
+
+The app includes the Ubuntu Sans font, under the [Ubuntu Font Licence](fonts/LICENCE.txt).
