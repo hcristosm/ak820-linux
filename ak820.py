@@ -526,14 +526,53 @@ def screen_blob(frames):
     return bytes(blob + b"\xff" * (-len(blob) % CHUNK))
 
 
-def load_frames(path, fit):
+def open_webm(path, fit):
+    """Decode Telegram VP9 with alpha and frame delays intact, using the host's FFmpeg."""
+    import io, tempfile
+    from PIL import Image
+    env = os.environ.copy()
+    if getattr(sys, "frozen", False):  # keep PyInstaller's bundled libraries out of system ffmpeg
+        env["LD_LIBRARY_PATH"] = env.get("LD_LIBRARY_PATH_ORIG", "")
+    crop = "crop='min(iw,ih)':ow:exact=1," if fit == "crop" else ""
+    scale = f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos"
+    # The APNG muxer needs a seekable file to write the final frame count.
+    with tempfile.NamedTemporaryFile(suffix=".apng") as out:
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+               "-f", "webm", "-c:v", "libvpx-vp9", "-max_pixels", str(4096 * 4096), "-i", os.path.abspath(path),
+               "-map", "0:v:0", "-frames:v", str(MAX_FRAMES + 1), "-vf", crop + scale + ",format=rgba",
+               "-compression_level", "0", "-y", out.name]
+        try:
+            subprocess.run(cmd, env=env, check=True, timeout=15, stderr=subprocess.PIPE)
+        except FileNotFoundError:
+            raise OSError("WebM needs ffmpeg with libvpx-vp9 support") from None
+        except subprocess.TimeoutExpired:
+            raise OSError("WebM decoding timed out") from None
+        except subprocess.CalledProcessError as e:
+            detail = e.stderr.decode(errors="replace").strip().split("\n")[0]
+            raise OSError(f"Can't decode VP9 WebM: {detail}") from None
+        return Image.open(io.BytesIO(out.read()))
+
+
+def load_frames(path, fit, background=(0, 0, 0)):
+    """Keep one extra frame so the GUI can warn about truncation without decoding a whole movie."""
+    from itertools import islice
     from PIL import Image, ImageOps, ImageSequence
-    im = Image.open(path)
+    webm = os.fspath(path).lower().endswith(".webm")
     frames = []
-    for fr in ImageSequence.Iterator(im):
-        f = fr.convert("RGB")
-        f = ImageOps.fit(f, (W, H)) if fit == "crop" else ImageOps.pad(f, (W, H))
-        frames.append((rgb565(f), fr.info.get("duration", 100) or 100))
+    elapsed = ticks = 0
+    with (open_webm(path, fit) if webm else Image.open(path)) as im:
+        for fr in islice(ImageSequence.Iterator(im), MAX_FRAMES + 1):
+            if webm:
+                f = Image.new("RGB", fr.size, background)
+                f.paste(fr, mask=fr.getchannel("A"))
+            else:
+                f = fr.convert("RGB")
+            f = ImageOps.fit(f, (W, H)) if fit == "crop" else ImageOps.pad(f, (W, H), color=background)
+            # Rounding cumulative timestamps avoids drift at 24 fps on the 2 ms clock.
+            elapsed += fr.info.get("duration", 100) or 100
+            end = round(elapsed / 2)
+            frames.append((rgb565(f), 2 * (end - ticks)))
+            ticks = end
     return frames
 
 
@@ -569,7 +608,7 @@ def main():
     k.add_argument("--all", type=hexrgb, help="base color for every key")
     k.add_argument("-b", "--brightness", type=int, default=5, choices=range(6))
     k.add_argument("--list", action="store_true", help="print key names")
-    s = sub.add_parser("screen", help="upload an image or animated GIF to the 128x128 screen")
+    s = sub.add_parser("screen", help="upload an image, animated GIF or Telegram WebM to the 128x128 screen")
     s.add_argument("image")
     s.add_argument("--fit", choices=["crop", "pad"], default="crop")
     sub.add_parser("time", help="sync the screen clock to this PC")
@@ -614,7 +653,11 @@ def main():
             colors[KEYS[name.lower()]] = hexrgb(col)
         kb.set_keys(colors, a.brightness)
     elif a.cmd == "screen":
-        kb.upload_screen(screen_blob(load_frames(a.image, a.fit)),
+        try:
+            frames = load_frames(a.image, a.fit)
+        except OSError as e:
+            sys.exit(str(e))
+        kb.upload_screen(screen_blob(frames),
                          lambda i, n: print(f"\r{100 * i // n}%", end="", flush=True))
         print()
     elif a.cmd == "time":
@@ -639,6 +682,17 @@ def selftest():
     assert rgb565(Image.new("RGB", (1, 1), (0, 0, 255))) == b"\x1f\x00"
     b = screen_blob([(b"\0" * W * H * 2, 100)] * 2)
     assert len(b) == 69632 and b[0] == 2 and b[1:3] == b"\x32\x32" and b[3] == 0xFF and b[-1] == 0xFF
+    if shutil.which("ffmpeg") and b"libvpx-vp9" in subprocess.run(
+            ["ffmpeg", "-encoders"], capture_output=True).stdout:
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "transparent sticker.WEBM")
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                            "color=red@0:size=32x16:rate=24,format=yuva420p", "-frames:v", "6",
+                            "-c:v", "libvpx-vp9", path], check=True)
+            frames = load_frames(path, "pad", (0, 0, 255))
+            assert len(frames) == 6 and sum(ms for _, ms in frames) == 250
+            assert all(data == b"\x1f\x00" * (W * H) for data, _ in frames)
     assert ioc(0x06, 65) == 0xC0414806
     rules = os.path.join(os.path.dirname(os.path.realpath(__file__)), "70-ak820.rules")
     assert not os.path.exists(rules) or open(rules).read() == UDEV_RULE

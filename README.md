@@ -23,7 +23,7 @@ chmod +x ak820-x86_64.AppImage
 ./ak820-x86_64.AppImage
 ```
 
-That's it: Python, Qt and everything else are inside the AppImage. The first time, it asks for your password
+The AppImage includes Python and Qt. The first time, it asks for your password
 once so your user can open the keyboard (it installs a udev rule). Connect the keyboard with the USB cable, or
 through its [2.4 GHz dongle](#24-ghz-dongle) for effects and the clock. Bluetooth is not supported.
 
@@ -35,7 +35,7 @@ anything newer. Want it in your app menu? [Gear Lever](https://flathub.org/apps/
 
 - **20 lighting effects** with color, rainbow, brightness, speed and direction
 - **Per-key colors**: click keys to paint them
-- **Screen**: send an image or animated GIF (up to 140 frames) to the 0.85" 128×128 display
+- **Screen**: preview and send images, GIFs and Telegram WebM stickers (up to 140 frames) to the 0.85" 128×128 display
 - **Clock**: sync the screen clock to your PC
 - **Music mode**: the keys react to whatever your PC is playing (level meter, center, spectrum or beat pulse)
 - **Profiles** in the GUI, and a command line for scripts
@@ -59,6 +59,15 @@ is used when both are there.
 | Per-key colors, screen images, music mode | yes | no |
 
 Upgrading from 0.3.3 or older: run `ak820 setup` once more, so the udev rule also covers the dongle.
+
+### Telegram video stickers and emoji
+
+Install `ffmpeg` with the `libvpx-vp9` decoder on your system for WebM support, even if you use the AppImage.
+Other image formats work without FFmpeg.
+
+In **Screen**, choose the exported `.webm` file directly. Use **Crop to fill** or **Fit with borders** and
+pick a **WebM background** for transparent areas. Check the animation, then click **Send to screen** to replace
+the current picture. The preview and upload use the same first 140 frames. The original file stays unchanged.
 
 ## Tested on
 
@@ -96,6 +105,7 @@ ak820 mode rolling -s 4 -d 1                  # no -c = rainbow; speed 0-5; dire
 ak820 keys --all 101010 w=ff0000 a=ff0000 s=ff0000 d=ff0000
 ak820 keys --list                             # key names
 ak820 screen picture.gif                      # also png/jpg; --fit pad keeps the whole image
+ak820 screen sticker.webm --fit pad           # Telegram VP9 video, black background
 ak820 time                                    # sync the clock
 ak820 music -g 1.5                            # react to the system audio until Ctrl-C; -g = sensitivity
 ak820 music --style spectrum --colors rainbow # styles: meter center spectrum pulse

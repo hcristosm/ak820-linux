@@ -2,7 +2,7 @@
 """Qt GUI for ak820.py: effects, per-key colors, screen image and clock."""
 import json, os, sys, threading
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QFileDialog,
                                QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QMainWindow, QMessageBox,
@@ -122,6 +122,7 @@ def swatch(btn, rgb):
 
 class App(QMainWindow):
     done, progress, denied = Signal(str), Signal(int), Signal(str)  # worker thread -> UI
+    preview_ready = Signal(int, object, str)
 
     def __init__(self, cfg_path=CONFIG):
         super().__init__()
@@ -208,6 +209,8 @@ class App(QMainWindow):
             if slot == limited:
                 self.limited[cmd] = b
         b.clicked.connect(slot)
+        if slot == self.apply_screen:
+            self.show_preview()
         v.addWidget(b, alignment=Qt.AlignRight)
         return w
 
@@ -220,7 +223,8 @@ class App(QMainWindow):
         missing = {"web": ak820.WebKbd, "dongle": ak820.Dongle}.get(link, ak820.Kbd).MISSING
         for cmd, b in self.limited.items():
             running = self.music_stop and b is self.music_btn  # Stop must stay clickable
-            b.setEnabled(cmd not in missing or bool(running))
+            ready = cmd != "screen" or bool(self.frames)       # nothing to send until the preview has loaded
+            b.setEnabled(cmd not in missing and ready or bool(running))
             b.setToolTip("" if cmd not in missing else "Needs the USB cable" if link == "dongle"
                          else "Not supported on this keyboard's firmware yet")
 
@@ -229,7 +233,7 @@ class App(QMainWindow):
         return dict(mode=self.mode_id(), rainbow=self.rainbow.isChecked(), color=hexs(self.color),
                     brightness=self.bright.value(), speed=self.speed.value(), direction=self.dir_group.checkedId(),
                     keys={n: hexs(c) for n, c in self.key_colors.items()}, key_brightness=self.key_bright.value(),
-                    lighting=self.lighting, image=self.image_path, fit=self.fit(),
+                    lighting=self.lighting, image=self.image_path, fit=self.fit(), webm_bg=hexs(self.webm_bg),
                     music=dict(style=self.music_style.checkedId(), palette=self.music_pal.checkedId(),
                                colors=[hexs(c) for c in self.music_colors], sensitivity=self.music_sens.value()))
 
@@ -247,6 +251,7 @@ class App(QMainWindow):
                 self.paint_key(n, ak820.hexrgb(c))
         self.lighting = st.get("lighting", "effect")
         self.fit_group.button(FITS.index(st["fit"]) if st.get("fit") in FITS else 0).setChecked(True)
+        self.webm_bg = ak820.hexrgb(st.get("webm_bg", "#000000"))
         img = st.get("image")
         self.image_path = img if img and os.path.exists(img) else None
         self.show_preview()
@@ -467,56 +472,111 @@ class App(QMainWindow):
     # --- Screen ---
     def fill_screen(self, v):
         self.image_path = None
-        pick = QPushButton("Choose image or GIF…")
+        self.frames, self.preview_id = [], 0
+        self.loader = QThreadPool(self, maxThreadCount=1)
+        self.preview_ready.connect(self.set_preview)
+        self.preview_timer = QTimer(self, singleShot=True)
+        self.preview_timer.timeout.connect(self.next_frame)
+        pick = QPushButton("Choose image, GIF or WebM…")
         pick.clicked.connect(self.pick_image)
-        self.image_lbl = QLabel("No file selected", objectName="muted")
-        v.addLayout(hbox(pick, self.image_lbl))
+        self.image_lbl = QLabel(objectName="muted", textFormat=Qt.PlainText, wordWrap=True)
+        v.addWidget(pick, alignment=Qt.AlignLeft)
+        v.addWidget(self.image_lbl)
         self.preview = QLabel(objectName="preview", alignment=Qt.AlignCenter)
         self.preview.setFixedSize(256, 256)
         v.addWidget(self.preview)
+        self.stack.currentChanged.connect(self.next_frame)
         self.fit_group = QButtonGroup(self)
         for i, t in enumerate(("Crop to fill", "Fit with borders")):
             self.fit_group.addButton(QRadioButton(t), i)
         self.fit_group.button(0).setChecked(True)
         self.fit_group.buttonClicked.connect(lambda _: self.show_preview())
-        v.addLayout(hbox(*self.fit_group.buttons()))
+        self.webm_bg = (0, 0, 0)
+        self.bg_label = QLabel("WebM background")
+        self.bg_btn = QPushButton(objectName="swatch", accessibleName="WebM background")
+        self.bg_btn.clicked.connect(self.pick_background)
+        v.addLayout(hbox(*self.fit_group.buttons(), self.bg_label, self.bg_btn))
 
     def fit(self):
         return FITS[self.fit_group.checkedId()]
 
     def pick_image(self):
-        p, _ = QFileDialog.getOpenFileName(self, "Choose image or GIF", "",
-                                           "Images (*.gif *.png *.jpg *.jpeg *.bmp *.webp);;All files (*)")
+        p, _ = QFileDialog.getOpenFileName(
+            self, "Choose image, GIF or WebM", os.path.dirname(self.image_path or ""),
+            "Screen files (*.gif *.png *.jpg *.jpeg *.bmp *.webp *.webm);;All files (*)")
         if p:
             self.image_path = p
             self.show_preview()
 
+    def pick_background(self):
+        color = self.pick_color(self.webm_bg, "WebM background")
+        if color:
+            self.webm_bg = color
+            self.show_preview()
+
     def show_preview(self):
+        self.preview_id += 1
+        self.loader.clear()
+        self.preview_timer.stop()
+        self.frames = []
+        self.update_link()
+        self.preview.clear()
+        webm = (self.image_path or "").lower().endswith(".webm")
+        self.bg_label.setVisible(webm)
+        self.bg_btn.setVisible(webm)
+        swatch(self.bg_btn, self.webm_bg)
         if not self.image_path:
-            self.preview.clear()
             return self.image_lbl.setText("No file selected")
-        from PIL import Image, ImageOps
-        try:
-            im = Image.open(self.image_path)
-            n = getattr(im, "n_frames", 1)
-            first = im.convert("RGB")
-        except OSError as e:  # includes PIL.UnidentifiedImageError
+        if not self.busy:
+            self.bar.setValue(0)
+            self.say("Ready.")
+        self.image_lbl.setText("Loading…")
+        seq, path, fit = self.preview_id, self.image_path, self.fit()
+        bg = self.webm_bg if webm else (0, 0, 0)
+
+        def load():
+            try:
+                frames = ak820.load_frames(path, fit, bg)
+            except Exception as e:
+                return self.preview_ready.emit(seq, [], str(e))
+            self.preview_ready.emit(seq, frames, "")
+
+        self.loader.start(load)
+
+    def set_preview(self, seq, frames, error):
+        if seq != self.preview_id:  # the user picked another file or changed the fit while decoding
+            return
+        if not frames:
             self.image_path = None
-            self.say(f"Can't open image: {e}")
+            self.say(f"Can't open image: {error}")
             return self.show_preview()
-        first = ImageOps.fit(first, (128, 128)) if self.fit() == "crop" else ImageOps.pad(first, (128, 128))
-        data = first.tobytes()  # must outlive the QImage until fromImage copies it
-        self.preview.setPixmap(QPixmap.fromImage(QImage(data, 128, 128, 384, QImage.Format_RGB888)).scaled(256, 256))
-        extra = f" (only the first {ak820.MAX_FRAMES} will be sent)" if n > ak820.MAX_FRAMES else ""
-        self.image_lbl.setText(f"{os.path.basename(self.image_path)} — {n} frame(s){extra}")
+        self.frames = frames[:ak820.MAX_FRAMES]
+        self.frame_index = 0
+        info = "1 frame" if len(frames) == 1 else f"{len(frames)} frames"
+        if len(frames) > ak820.MAX_FRAMES:
+            info = f"Only the first {ak820.MAX_FRAMES} frames will be sent"
+        self.image_lbl.setText(f"{os.path.basename(self.image_path)} — {info}")
+        self.update_link()
+        self.next_frame()
+
+    def next_frame(self):
+        self.preview_timer.stop()
+        if not self.frames or not self.preview.isVisibleTo(self.stack):
+            return
+        data, ms = self.frames[self.frame_index]
+        img = QImage(data, ak820.W, ak820.H, ak820.W * 2, QImage.Format_RGB16)
+        self.preview.setPixmap(QPixmap.fromImage(img).scaled(self.preview.size()))
+        if len(self.frames) > 1:
+            self.frame_index = (self.frame_index + 1) % len(self.frames)
+            self.preview_timer.start(max(2, min(ms, 510)))
 
     def apply_screen(self):
-        if not self.image_path:
-            return self.say("Choose an image first.")
-        path, fit = self.image_path, self.fit()
+        frames = self.frames
+        if not frames:
+            return
 
         def job(kb):
-            blob = ak820.screen_blob(ak820.load_frames(path, fit))
+            blob = ak820.screen_blob(frames)
             kb.upload_screen(blob, lambda i, n: self.progress.emit(int(100 * i / n)))
         self.run("Screen upload", job)
 
@@ -599,6 +659,7 @@ def selftest():
     a.modes.button(10).setChecked(True); a.rainbow.setChecked(False); a.color = (1, 2, 3)
     a.dir_group.button(1).setChecked(True)
     a.paint = (9, 8, 7); a.paint_key("w"); a.lighting = "keys"
+    a.webm_bg = (32, 48, 64)
     a.music_style.button(2).setChecked(True); a.music_pal.button(2).setChecked(True)
     a.music_colors = [(1, 1, 1), (2, 2, 2)]; a.music_sens.setValue(4); a.update_music_opts()
     assert a.music_opts == dict(style="spectrum", gain=5 / 3, colors=((1, 1, 1), (2, 2, 2)))
@@ -613,7 +674,32 @@ def selftest():
     # a file that is not an image
     b.image_path = path
     b.show_preview()
+    send = b.limited["screen"]
+    b.update_link()  # what the timer does every 2 s: must not enable Send while the preview loads
+    assert not send.isEnabled()
+    assert b.loader.waitForDone(5000)
+    app.processEvents()
     assert b.image_path is None and b.statusBar().currentMessage().startswith("Can't open image")
+    # A stale decode must not replace the new selection. Upload the exact preview, even if the file changes.
+    from PIL import Image
+    b.nav.setCurrentRow(2)
+    b.image_path = os.path.join(d, "test.gif")
+    Image.new("RGB", (4, 4), "red").save(b.image_path, save_all=True, duration=100,
+                                        append_images=[Image.new("RGB", (4, 4), "blue")])
+    b.show_preview()
+    assert b.loader.waitForDone(5000)
+    app.processEvents()
+    b.set_preview(b.preview_id - 1, [], "stale")
+    assert len(b.frames) == 2 and b.preview_timer.isActive() and not b.preview.pixmap().isNull()
+    os.remove(b.image_path)
+    from types import SimpleNamespace
+    sent = []
+    b.run = lambda label, job: job(SimpleNamespace(upload_screen=lambda data, cb: sent.append(data)))
+    send.click()
+    del b.run
+    assert sent == [ak820.screen_blob(b.frames)]
+    b.nav.setCurrentRow(0)
+    assert not b.preview_timer.isActive()
     # keyboard missing: the error is shown and the app is not stuck busy
     real, ak820.connect = ak820.connect, lambda: sys.exit("AK820 not found")
     try:
@@ -660,6 +746,7 @@ def selftest():
         assert btn.text() == "Start" and b.statusBar().currentMessage() == "Music: done."
     finally:
         ak820.connect, ak820.music = real, real_music
+    b.frames = [(bytes(ak820.W * ak820.H * 2), 100)]  # a loaded preview
     # through the dongle only effects and the clock can be sent; the cable brings the rest back
     # (keys, screen, music)
     for link, text, on in (("dongle", "2.4 GHz dongle", (False, False, False)), ("web", "USB cable", (False, True, False)),
