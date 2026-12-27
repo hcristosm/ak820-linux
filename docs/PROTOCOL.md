@@ -64,6 +64,6 @@ Both use output reports without a report ID. A command is one or more packets of
 | `34` | clock | `5A 01 5A`, year-2000, month, day, hour, minute, second, weekday (Sunday = 0), padded to 24 bytes |
 | `50` | screen, on `0xff67` | `AA 50`, packet number, packet count (2 bytes each), `50 06`, then the data. Same header and frames as above, but `00` in place of the last frame's delay. Each packet is answered `55 41` |
 
-`10`, `23`, `32` and `34` were tested on firmware 1.16; `32` comes from the web driver's own code. The rest is not tested
-here, and comes from [ak820pro-modder](https://github.com/wsclx/ak820pro-modder)
-(firmware 1.07) and [ak820-screen](https://github.com/fromagge/ak820-screen) (firmware 1.16), which did.
+`10`, `23`, `32`, `34` and `50` were tested on firmware 1.16. `32` comes from the web driver's own code, the rest from
+[ak820pro-modder](https://github.com/wsclx/ak820pro-modder) (firmware 1.07) and
+[ak820-screen](https://github.com/fromagge/ak820-screen) (firmware 1.16).
