@@ -269,7 +269,7 @@ class Dongle:
 class WebKbd:
     """The keyboard on the cable with the firmware AJAZZ's web driver talks to (0xff67 + 0xff68, no 0xff13).
     A command is output reports of aa, op, length, offset (2 bytes), 0, last?, 0, data; each is answered 55, op, ..."""
-    NAME, MISSING = "USB cable (web-driver firmware)", ("keys",)
+    NAME, MISSING = "USB cable (web-driver firmware)", ()
     FADE = 0.6  # takes twice the frames per second, so the light can fall faster without flicker
 
     def __init__(self):
@@ -329,10 +329,10 @@ class WebKbd:
         """One real-time frame, as the web driver's music page sends it."""
         self.command(0x32, web_live(colors))
 
-    def missing(self, *_):
-        sys.exit("per-key colors are not supported on this keyboard's firmware yet")
-
-    set_keys = missing
+    def set_keys(self, colors, brightness=5):
+        """colors: {light_index: (r,g,b)}: custom mode 0x80, then the colors, which the keyboard keeps."""
+        self.set_mode(0x80, (255, 255, 255), brightness)
+        self.command(0x24, web_keys(colors))
 
 
 def web_packets(op, data, size):
@@ -354,6 +354,13 @@ def web_live(colors):
         if KEYS[near] in colors:
             keys[key] = colors[KEYS[near]]
     return b"".join(bytes([k, *rgb]) for k, rgb in sorted(keys.items()))
+
+
+def web_keys(colors):
+    """colors: {light_index: (r,g,b)} -> 512 bytes: 128 slots of key, r, g, b."""
+    data = web_live(colors)
+    rgb = {data[i]: data[i + 1:i + 4] for i in range(0, len(data), 4)}
+    return b"".join(bytes([k]) + rgb.get(k, bytes(3)) for k in range(128))
 
 
 def web_time(t):
@@ -806,7 +813,7 @@ def selftest_web():
         for a in answers:
             seen.append(sock.recv(8192)[1:])
             sock.send(b"\x55\x99" + bytes(62))  # an unrelated event must not count as the answer
-            sock.send((bytes([0x55, op]) + bytes(6) + a).ljust(64, b"\0"))
+            sock.send((bytes([0x55, op or seen[-1][1]]) + bytes(6) + a).ljust(64, b"\0"))
 
     def during(call, *args):
         t = threading.Thread(target=keyboard, args=args)
@@ -842,11 +849,13 @@ def selftest_web():
     during(lambda: kb.live({i: (1, 2, 3) for i in grid}), theirs[0], 0x32, [b""] * 6)
     assert [p[:8] for p in seen] == [bytes([0xAA, 0x32, n, at & 0xFF, at >> 8, 0, at == 280, 0])
                                      for at, n in zip(range(0, 281, 56), [56] * 5 + [len(data) - 280])]
-    try:
-        kb.set_keys({})
-        raise AssertionError("expected an error")
-    except SystemExit as e:
-        assert "firmware" in str(e)
+    seen.clear()
+    during(lambda: kb.set_keys({KEYS["esc"]: (1, 2, 3), KEYS["space"]: (4, 5, 6)}, 4), theirs[0], None, [b""] * 11)
+    assert seen[0][:2] == b"\xaa\x23" and seen[0][8] == 0x80 and seen[0][17] == 4, seen[0][:24].hex(" ")
+    assert [p[:8] for p in seen[1:]] == [bytes([0xAA, 0x24, min(56, 512 - at), at & 0xFF, at >> 8, 0, at == 504, 0])
+                                         for at in range(0, 512, 56)]
+    slots = b"".join(p[8:] for p in seen[1:])[:512]
+    assert slots[:8] == bytes([0, 1, 2, 3, 1, 0, 0, 0]) and slots[83 * 4:84 * 4] == bytes([83, 4, 5, 6])
     kb.close()
     for sock in ours + theirs:
         sock.close()

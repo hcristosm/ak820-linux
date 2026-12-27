@@ -79,7 +79,7 @@ the current picture. The preview and upload use the same first 140 frames. The o
 |---|---|---|
 | AJAZZ AK820 Pro, wired USB | `0c45:8009` | effects, per-key colors, screen GIF and clock verified on the keyboard |
 | AJAZZ AK820 Pro, 2.4 GHz dongle | `0c45:fdfd` | effects and clock accepted by the keyboard (firmware 1.14, dongle 1.38) |
-| AJAZZ AK820 Pro, web-driver firmware | `0c45:800a`, `0c45:8009` | effects, clock, screen, `info` and music verified on the keyboard (firmware 1.16, [#1](https://github.com/hcristosm/ak820-linux/issues/1)); no per-key colors |
+| AJAZZ AK820 Pro, web-driver firmware | `0c45:800a`, `0c45:8009` | effects, clock, screen, `info` and music verified on the keyboard (firmware 1.16, [#1](https://github.com/hcristosm/ak820-linux/issues/1)); per-key colors written from another project's notes, **not tested on a keyboard yet** |
 
 ## Command line
 

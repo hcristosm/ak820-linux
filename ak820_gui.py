@@ -806,7 +806,7 @@ def selftest():
     b.frames, b.frame_index = [(bytes(ak820.W * ak820.H * 2), 100)], 0  # a loaded preview
     # through the dongle only effects and the clock can be sent; the cable brings the rest back
     # (keys, screen, music)
-    for link, text, on in (("dongle", "2.4 GHz dongle", (False, False, False)), ("web", "USB cable", (False, True, True)),
+    for link, text, on in (("dongle", "2.4 GHz dongle", (False, False, False)), ("web", "USB cable", (True, True, True)),
                            (None, "Not connected", (True, True, True)), ("cable", "USB cable", (True, True, True))):
         ak820.connection = lambda link=link: link
         b.update_link()
