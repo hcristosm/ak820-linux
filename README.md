@@ -165,6 +165,11 @@ The USB protocol was recovered by reverse engineering the vendor's Windows confi
 Not implemented: key remapping and macros.
 Music styles are this project's own, not the vendor's.
 
+## Contributors
+
+- [@arthur4002](https://github.com/arthur4002): Telegram WebM stickers and the animated preview
+  ([#2](https://github.com/hcristosm/ak820-linux/pull/2))
+
 ## License
 
 MIT. Unofficial project, not affiliated with or endorsed by AJAZZ.
