@@ -501,6 +501,8 @@ def music(kb, opts=lambda: {}, stop=lambda: False):
             level = rms(buf[-2048:])
             peak = max(level, peak * 0.995 ** steps, 0.01)  # auto gain: follows the loudest recent moment
             shown = max(min(1.0, level / peak * gain), shown * fade)  # fast attack, smooth fall
+            if shown < 0.03:  # else the first key stays lit long after the music stops
+                shown = 0.0
             if style == "spectrum" and len(buf) >= 4096:
                 raw = [v + TILT * i for i, v in enumerate(spectrum(buf))]
                 bpeak = max(max(raw), bpeak * 0.995 ** steps, 1.0)
