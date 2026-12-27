@@ -42,3 +42,26 @@ not in 2.4G mode. Every open handle receives every reply.
 Checked on an AK820 Pro with firmware 1.14 and dongle version 1.38. The frame format comes from
 [ak820-mac](https://github.com/gha-projects/ak820-mac/blob/main/docs/receptor-24g.md) and
 [ak820ctl](https://github.com/DarkTiengo/ak820ctl), which also describe key remapping and macros through the dongle.
+
+## Web-driver firmware
+
+Some AK820 Pro keyboards have the same USB IDs (`0c45:800a`, `0c45:8009`) but another firmware (seen on 1.07 and 1.16),
+made for AJAZZ's web driver. It has no `0xff13`, so tell the two apart by the interfaces, never by the ID:
+
+- usage page `0xff68`: commands (on the firmware above this page carries the screen data)
+- usage page `0xff67`: screen data, 4104-byte output reports
+
+Both use output reports without a report ID. A command is one or more packets of the interface's report size:
+
+`[0]` `AA`, `[1]` op, `[2]` data length in this packet, `[3..4]` offset of this packet's data, `[6]` 1 on the last packet,
+`[8..]` data. The answer is `55`, op, ..., with its data at `[8]`.
+
+| Op | Function | Data |
+|---|---|---|
+| `10` | info | send 48 zero bytes' worth of packets. Reply: `[4..5]` vendor ID, `[6..7]` product ID, `[8..9]` firmware, `[22..23]` most frames the screen holds |
+| `23` | lighting effect | the first 16 bytes of the feature-report packet above, with `[4]` = `FF` |
+| `34` | clock | `5A 01 5A`, year-2000, month, day, hour, minute, second, weekday (Sunday = 0), padded to 24 bytes |
+| `50` | screen, on `0xff67` | `AA 50`, packet number, packet count (2 bytes each), `50 06`, then the data. Same header and frames as above, but `00` in place of the last frame's delay. Each packet is answered `55 41` |
+
+Not tested here on a keyboard with this firmware. From [ak820pro-modder](https://github.com/wsclx/ak820pro-modder)
+(firmware 1.07) and [ak820-screen](https://github.com/fromagge/ak820-screen) (firmware 1.16), which did.

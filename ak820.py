@@ -52,28 +52,56 @@ def ioc(nr, size):  # _IOC(_IOC_READ|_IOC_WRITE, 'H', nr, size)
     return (3 << 30) | (size << 16) | (ord("H") << 8) | nr
 
 
-def hidraw_node(usage_page, ids):
-    """/dev path of the first hidraw node of these USB ids whose report descriptor starts with Usage Page, or None."""
-    tag = bytes([0x06, usage_page & 0xFF, usage_page >> 8])
+def parse_descriptor(desc):
+    """(first usage page, bytes per output report) of a HID report descriptor."""
+    page, size, count, bits, i = None, 0, 0, 0, 0
+    while i < len(desc):
+        n = (0, 1, 2, 4)[desc[i] & 3]
+        tag, val = desc[i] & 0xFC, int.from_bytes(desc[i + 1:i + 1 + n], "little")
+        if tag == 0x04 and page is None:
+            page = val
+        elif tag == 0x74:
+            size = val
+        elif tag == 0x94:
+            count = val
+        elif tag == 0x90:
+            bits += size * count
+        i += 1 + n
+    return page, bits // 8
+
+
+def interfaces(ids):
+    """{first usage page: (/dev path, bytes per output report)} of the plugged-in USB devices with these ids."""
+    found = {}
     for node in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
-        ue = open(node + "/device/uevent").read()
+        try:
+            ue = open(node + "/device/uevent").read()
+            desc = open(node + "/device/report_descriptor", "rb").read()
+        except OSError:  # unplugged meanwhile
+            continue
         hid_id = next(l for l in ue.splitlines() if l.startswith("HID_ID=")).split("=")[1]
         _, vid, pid = (int(x, 16) for x in hid_id.split(":"))
-        if (vid, pid) in ids and open(node + "/device/report_descriptor", "rb").read().startswith(tag):
-            return "/dev/" + os.path.basename(node)
-    return None
+        if (vid, pid) in ids:
+            page, size = parse_descriptor(desc)
+            found.setdefault(page, ("/dev/" + os.path.basename(node), size))
+    return found
 
 
 def connection():
-    """How the keyboard can be reached now: "cable", "dongle" (plugged in; the keyboard may be asleep or off) or None."""
-    if hidraw_node(0xFF13, VID_PIDS):
+    """How the keyboard can be reached now, or None:
+    "cable", "web" (cable, but the firmware of AJAZZ's web driver: same USB ids, other interfaces and protocol),
+    or "dongle" (plugged in; the keyboard may be asleep or off)."""
+    wired = interfaces(VID_PIDS)
+    if 0xFF67 in wired and 0xFF68 in wired:
+        return "web"
+    if 0xFF13 in wired:
         return "cable"
-    return "dongle" if hidraw_node(0xFF60, DONGLE_IDS) else None
+    return "dongle" if 0xFF60 in interfaces(DONGLE_IDS) else None
 
 
 def connect():
     """The keyboard over the USB cable if it is there, else through the dongle."""
-    return Dongle() if connection() == "dongle" else Kbd()
+    return {"web": WebKbd, "dongle": Dongle}.get(connection(), Kbd)()
 
 
 def usb_id(hidraw):
@@ -87,9 +115,14 @@ class NoPermission(SystemExit):
 
 
 def open_hidraw(usage_page, ids=VID_PIDS):
-    path = hidraw_node(usage_page, ids)
-    if not path:
-        sys.exit(f"AK820 interface 0x{usage_page:04x} not found (USB cable or 2.4 GHz dongle plugged in?)")
+    found = interfaces(ids)
+    if usage_page not in found:
+        vendor = [f"{p:04x}" for p in sorted(p for p in found if p) if p >= 0xFF00]
+        if found:
+            sys.exit(f"this AK820 firmware is not supported yet (no interface {usage_page:04x}, it has: "
+                     f"{' '.join(vendor) or 'none'}); please report this line in a GitHub issue")
+        sys.exit("AK820 not found (USB cable or 2.4 GHz dongle plugged in?)")
+    path = found[usage_page][0]
     try:
         return os.open(path, os.O_RDWR)
     except PermissionError:
@@ -108,6 +141,8 @@ def setup():
 
 
 class Kbd:
+    NAME, MISSING = "USB cable", ()  # MISSING: commands this connection can't do
+
     def __init__(self):
         self.fd = open_hidraw(0xFF13)
         self.lcd = None
@@ -119,7 +154,7 @@ class Kbd:
 
     def info(self):
         """(vid, pid, firmware version) of the keyboard."""
-        return usb_id(hidraw_node(0xFF13, VID_PIDS))
+        return usb_id(interfaces(VID_PIDS)[0xFF13][0])
 
     def feature(self, data, readback=True, delay=DELAY):
         """Mirrors the vendor's send routine: sleep, SetFeature(65 bytes), sleep, GetFeature."""
@@ -188,6 +223,7 @@ class Kbd:
 
 class Dongle:
     """The keyboard through its 2.4 GHz receiver: one 32-byte report per command, which the keyboard echoes back."""
+    NAME, MISSING = "2.4 GHz dongle", ("keys", "screen", "music")
     TRIES, TIMEOUT = 3, 0.4  # replies take ~15 ms; no reply at all means asleep, off or not in 2.4G mode
 
     def __init__(self, fd=None):
@@ -223,10 +259,99 @@ class Dongle:
     def sync_time(self):
         self.send(0x0C, dongle_time(time.localtime()))
 
-    def cable_only(self, *_):
+    def missing(self, *_):
         sys.exit("this needs the USB cable (the dongle only does effects and clock)")
 
-    set_keys = upload_screen = live = cable_only
+    set_keys = upload_screen = live = missing
+
+
+class WebKbd:
+    """The keyboard on the cable with the firmware AJAZZ's web driver talks to (0xff67 + 0xff68, no 0xff13).
+    A command is output reports of aa, op, length, offset (2 bytes), 0, last?, 0, data; each is answered 55, op, ..."""
+    NAME, MISSING = "USB cable (web-driver firmware)", ("keys", "music")
+
+    def __init__(self):
+        found = interfaces(VID_PIDS)
+        self.size, self.bulk_size = found[0xFF68][1], found[0xFF67][1]
+        self.fd, self.bulk = open_hidraw(0xFF68), None
+
+    def close(self):
+        os.close(self.fd)
+        if self.bulk is not None:
+            os.close(self.bulk)
+
+    @staticmethod
+    def send(fd, packet, reply, timeout=0.5, tries=3):
+        """Send one packet and return the answer whose op is `reply`."""
+        while select.select([fd], [], [], 0)[0]:
+            os.read(fd, 8192)
+        for _ in range(tries):
+            os.write(fd, b"\0" + packet)
+            end = time.monotonic() + timeout
+            while select.select([fd], [], [], max(0, end - time.monotonic()))[0]:
+                r = os.read(fd, 8192)
+                if r[:2] == bytes([0x55, reply]):
+                    return r
+        sys.exit(f"the keyboard did not answer command {packet[1]:02x} (unplug and replug the cable, then try again)")
+
+    def command(self, op, data):
+        """Send data in as many packets as it needs; returns the data of the answers."""
+        return b"".join(self.send(self.fd, p, op)[8:] for p in web_packets(op, data, self.size))[:len(data)]
+
+    def device_info(self):
+        return self.command(0x10, bytes(48))
+
+    def info(self):
+        """(vid, pid, firmware version) of the keyboard."""
+        b = self.device_info()
+        return tuple(int.from_bytes(b[i:i + 2], "little") for i in (4, 6, 8))
+
+    def set_mode(self, mode, rgb=None, brightness=5, speed=3, direction=0):
+        """Built-in effect; rgb=None means rainbow."""
+        p = bytearray(light_packet(mode, rgb or (255, 0, 0), rgb is None, brightness, speed, direction)[:16])
+        p[4] = 0xFF  # the web driver always sends this
+        self.command(0x23, bytes(p))
+
+    def sync_time(self):
+        self.command(0x34, web_time(time.localtime()))
+
+    def upload_screen(self, blob, progress=lambda i, n: None):
+        most = int.from_bytes(self.device_info()[22:24], "little") or MAX_FRAMES
+        packets = web_screen_packets(blob, most, self.bulk_size)
+        self.bulk = open_hidraw(0xFF67)
+        for i, p in enumerate(packets):
+            self.send(self.bulk, p, 0x41, timeout=2)
+            progress(i + 1, len(packets))
+
+    def missing(self, *_):
+        sys.exit("per-key colors and music are not supported on this keyboard's firmware yet")
+
+    set_keys = live = missing
+
+
+def web_packets(op, data, size):
+    """data cut into packets of `size` bytes for the web-driver firmware."""
+    step, out = size - 8, []
+    for at in range(0, len(data), step):
+        part = data[at:at + step]
+        head = bytes([0xAA, op, len(part), at & 0xFF, at >> 8, 0, at + step >= len(data), 0])
+        out.append((head + part).ljust(size, b"\0"))
+    return out
+
+
+def web_time(t):
+    return bytes([0x5A, 1, 0x5A, t.tm_year % 100, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec,
+                  (t.tm_wday + 1) % 7]).ljust(24, b"\0")
+
+
+def web_screen_packets(blob, most, size):
+    """screen_blob() output -> packets: at most `most` frames, and no delay after the last one (0 there ends the list)."""
+    n = min(blob[0], most)
+    data = bytes([n]) + blob[1:n] + b"\0" + b"\xff" * (HEAD - n - 1) + blob[HEAD:HEAD + n * W * H * 2]
+    step = size - 8
+    total = -(-len(data) // step)
+    return [(b"\xaa\x50" + i.to_bytes(2, "little") + total.to_bytes(2, "little") + b"\x50\x06"
+             + data[i * step:(i + 1) * step]).ljust(size, b"\0") for i in range(total)]
 
 
 def dongle_frame(op, data=b""):
@@ -469,11 +594,11 @@ def main():
         return print(" ".join(KEYS))
 
     kb = connect()
-    if a.cmd in ("keys", "screen", "music") and isinstance(kb, Dongle):
-        kb.cable_only()
+    if a.cmd in kb.MISSING:
+        kb.missing()
     if a.cmd == "info":
         vid, pid, fw = kb.info()
-        print(f"connection: {'2.4 GHz dongle' if isinstance(kb, Dongle) else 'USB cable'}\n"
+        print(f"connection: {kb.NAME}\n"
               f"keyboard:   {vid:04x}:{pid:04x}, firmware {fw >> 8:x}.{fw & 0xFF:02x}")
     elif a.cmd == "mode":
         mode = MODE_BY_NAME.get(a.mode.lower()) if not a.mode.isdigit() else int(a.mode)
@@ -551,7 +676,91 @@ def selftest():
         assert len(b) == BANDS and b.index(max(b)) == next(i for i in range(BANDS) if 40 * 400 ** ((i + 1) / BANDS) > 1000)
     assert rms(b"") == 0 and abs(rms(array.array("h", [32767, -32767]).tobytes()) - 1) < 0.001
     selftest_dongle()
+    selftest_web()
     print("selftest ok")
+
+
+def selftest_web():
+    """The other firmware (same USB ids): picked by its interfaces, packets as AJAZZ's web driver builds them."""
+    import socket, threading
+    global interfaces
+    # descriptors of a real 0c45:8009 (firmware 1.14)
+    assert parse_descriptor(bytes.fromhex("0668ff0961a1010962150026ff009540750881020963150026ff0096001075089102c0")) == (0xFF68, 4096)
+    assert parse_descriptor(bytes.fromhex("0613ff0901a101150026ff007508954009028102090391020a00ffb102c0")) == (0xFF13, 64)
+
+    p = web_packets(0x23, light_packet(1, (1, 2, 3), False, 5, 3, 0)[:16], 64)
+    assert len(p) == 1 and p[0][:12] == b"\xaa\x23\x10\0\0\0\x01\0\x01\x01\x02\x03" and len(p[0]) == 64
+    assert [x[:8] for x in web_packets(0x10, bytes(48), 32)] == [
+        b"\xaa\x10\x18\0\0\0\0\0", b"\xaa\x10\x18\x18\0\0\x01\0"]
+    t = web_time(time.struct_time((2026, 12, 26, 17, 19, 54, 5, 360, 0)))
+    assert t[:10] == bytes([0x5A, 1, 0x5A, 26, 12, 26, 17, 19, 54, 6]) and len(t) == 24
+    blob = screen_blob([(bytes([i]) * W * H * 2, 100) for i in range(3)])
+    s = web_screen_packets(blob, 2, 4104)  # the keyboard says it holds 2 frames
+    assert len(s) == 17 and s[0][:12] == b"\xaa\x50\0\0\x11\0\x50\x06\x02\x32\0\xff" and s[16][2] == 16
+    pixels = b"".join(x[8:] for x in s)[HEAD:]
+    assert pixels[:W * H * 4] == b"\0" * W * H * 2 + b"\x01" * W * H * 2 and not any(pixels[W * H * 4:])
+
+    real, plugged = interfaces, {}
+    interfaces = lambda ids: plugged.get(min(ids)[1], {})
+    try:
+        assert connection() is None
+        for pages, want in (((0xFF13, 0xFF68), "cable"), ((0xFF67, 0xFF68), "web"), ((0xFF68,), None)):
+            plugged[0x8009] = {pg: ("/dev/null", 64) for pg in pages}
+            assert connection() == want, pages
+        try:
+            Kbd()
+            raise AssertionError("expected an error")
+        except SystemExit as e:
+            assert "no interface ff13, it has: ff68" in str(e), e
+        plugged.clear()
+        plugged[0xFDFD] = {0xFF60: ("/dev/null", 32)}
+        assert connection() == "dongle"
+    finally:
+        interfaces = real
+
+    ours, theirs = zip(*(socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET) for _ in range(2)))
+    kb = WebKbd.__new__(WebKbd)
+    kb.size, kb.bulk_size, kb.fd, kb.bulk = 64, 4104, os.dup(ours[0].fileno()), None
+    info = bytes(4) + bytes.fromhex("450c0a801601") + bytes(12) + b"\x02\0" + bytes(24)
+    seen = []
+
+    def keyboard(sock, op, answers):
+        for a in answers:
+            seen.append(sock.recv(8192)[1:])
+            sock.send(b"\x55\x99" + bytes(62))  # an unrelated event must not count as the answer
+            sock.send((bytes([0x55, op]) + bytes(6) + a).ljust(64, b"\0"))
+
+    def during(call, *args):
+        t = threading.Thread(target=keyboard, args=args)
+        t.start()
+        out = call()
+        t.join()
+        return out
+    assert during(kb.info, theirs[0], 0x10, [info]) == (0x0C45, 0x800A, 0x0116)
+    during(lambda: kb.set_mode(1, (255, 0, 0)), theirs[0], 0x23, [b""])
+    assert seen[-1][8:24] == bytes.fromhex("01ff0000ff0000000005030000 00aa55".replace(" ", "")), seen[-1][:24].hex(" ")
+    bulk = os.dup(ours[1].fileno())
+    real_open = globals()["open_hidraw"]
+    globals()["open_hidraw"] = lambda page: bulk
+    try:
+        up = threading.Thread(target=keyboard, args=(theirs[1], 0x41, [b""] * 9))
+        up.start()
+        steps = []
+        during(lambda: kb.upload_screen(screen_blob([(bytes(W * H * 2), 100)]), lambda i, n: steps.append((i, n))),
+               theirs[0], 0x10, [info])
+        up.join()
+        assert steps == [(i, 9) for i in range(1, 10)]
+    finally:
+        globals()["open_hidraw"] = real_open
+    for call in (lambda: kb.set_keys({}), lambda: kb.live({})):
+        try:
+            call()
+            raise AssertionError("expected an error")
+        except SystemExit as e:
+            assert "firmware" in str(e)
+    kb.close()
+    for sock in ours + theirs:
+        sock.close()
 
 
 def selftest_dongle():

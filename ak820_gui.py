@@ -147,7 +147,7 @@ class App(QMainWindow):
         self.link = QLabel(objectName="muted")
         sv.addWidget(self.link)
         self.nav, self.stack = QListWidget(), QStackedWidget()
-        self.cable_only = []  # action buttons of the pages that don't work through the dongle
+        self.limited = {}  # command name -> action button of the pages that some connections can't do
         sv.addWidget(self.nav)
         for nav, title, fill, action, slot in (
                 ("✦  Effects", "Effects", self.fill_effects, "Apply", self.apply_effect),
@@ -204,8 +204,9 @@ class App(QMainWindow):
         fill(v)
         v.addStretch()
         b = QPushButton(action, objectName="accent")
-        if slot in (self.apply_keys, self.apply_screen, self.toggle_music):
-            self.cable_only.append(b)
+        for cmd, limited in (("keys", self.apply_keys), ("screen", self.apply_screen), ("music", self.toggle_music)):
+            if slot == limited:
+                self.limited[cmd] = b
         b.clicked.connect(slot)
         v.addWidget(b, alignment=Qt.AlignRight)
         return w
@@ -215,11 +216,13 @@ class App(QMainWindow):
 
     def update_link(self):
         link = ak820.connection()
-        self.link.setText({"cable": "USB cable", "dongle": "2.4 GHz dongle"}.get(link, "Not connected"))
-        for b in self.cable_only:
+        self.link.setText({"cable": "USB cable", "web": "USB cable", "dongle": "2.4 GHz dongle"}.get(link, "Not connected"))
+        missing = {"web": ak820.WebKbd, "dongle": ak820.Dongle}.get(link, ak820.Kbd).MISSING
+        for cmd, b in self.limited.items():
             running = self.music_stop and b is self.music_btn  # Stop must stay clickable
-            b.setEnabled(link != "dongle" or bool(running))
-            b.setToolTip("Needs the USB cable" if link == "dongle" else "")
+            b.setEnabled(cmd not in missing or bool(running))
+            b.setToolTip("" if cmd not in missing else "Needs the USB cable" if link == "dongle"
+                         else "Not supported on this keyboard's firmware yet")
 
     # --- settings: "last" is restored on start, profiles are named snapshots of the same state ---
     def get_state(self):
@@ -658,12 +661,14 @@ def selftest():
     finally:
         ak820.connect, ak820.music = real, real_music
     # through the dongle only effects and the clock can be sent; the cable brings the rest back
-    for link, text, on in (("dongle", "2.4 GHz dongle", False), (None, "Not connected", True), ("cable", "USB cable", True)):
+    # (keys, screen, music)
+    for link, text, on in (("dongle", "2.4 GHz dongle", (False, False, False)), ("web", "USB cable", (False, True, False)),
+                           (None, "Not connected", (True, True, True)), ("cable", "USB cable", (True, True, True))):
         ak820.connection = lambda link=link: link
         b.update_link()
         assert b.link.text() == text
         enabled = [b.stack.widget(i).findChild(QPushButton, "accent").isEnabled() for i in range(5)]
-        assert enabled == [True, on, on, True, on], (link, enabled)
+        assert enabled == [True, on[0], on[1], True, on[2]], (link, enabled)
     b.close()
     # a corrupted config is kept aside and the app starts with defaults
     with open(path, "w") as f:

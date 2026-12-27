@@ -84,7 +84,7 @@ worked, so this table can grow.
 |---|---|---|
 | AJAZZ AK820 Pro, wired USB | `0c45:8009` | effects, per-key colors, screen GIF and clock verified on the keyboard |
 | AJAZZ AK820 Pro, 2.4 GHz dongle | `0c45:fdfd` | effects and clock accepted by the keyboard (firmware 1.14, dongle 1.38) |
-| AK820 variant | `0c45:800a` | listed by the vendor software, untested |
+| AJAZZ AK820 Pro, web-driver firmware | `0c45:800a`, `0c45:8009` | effects, clock, `info` and screen written from other projects' notes, **not tested on a keyboard yet** ([#1](https://github.com/hcristosm/ak820-linux/issues/1)); no per-key colors or music |
 
 ## Command line
 
@@ -113,8 +113,12 @@ Direction `0` = left→right / down, `1` = right→left / up. Rolling moves hori
 
 - **`no permission to open /dev/hidraw…`**: run `ak820 setup` (`./ak820-x86_64.AppImage setup`), or accept
   the GUI's offer. Unplug and replug the keyboard if it still fails.
-- **`AK820 interface … not found`**: use the USB cable or the dongle (not Bluetooth) and check that `lsusb`
-  lists `0c45:8009` (cable) or `0c45:fdfd` (dongle).
+- **`AK820 not found`**: use the USB cable or the dongle (not Bluetooth) and check that `lsusb` lists `0c45:8009` or
+  `0c45:800a` (cable), or `0c45:fdfd` (dongle).
+- **`this AK820 firmware is not supported yet`**: your keyboard has interfaces this project doesn't know. Please open an
+  issue with that whole line.
+- **The picture is gone after unplugging** (web-driver firmware): other projects report that firmware 1.16 keeps
+  uploads only until the cable is unplugged or the mode switch is moved. Send it again.
 - **`the keyboard did not answer through the dongle`**: set the keyboard's switch to 2.4G and press a key to wake it.
 - **The AppImage doesn't start and mentions FUSE**: install your distro's `fuse3` package, or run it with
   `--appimage-extract-and-run`.
