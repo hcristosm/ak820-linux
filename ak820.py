@@ -8,7 +8,7 @@ Protocol recovered from the vendor's DeviceDriver.exe v1.0.0.5:
 """
 import argparse, array, colorsys, fcntl, glob, os, select, shutil, subprocess, sys, time
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 
 VID_PIDS = {(0x0C45, 0x8009), (0x0C45, 0x800A)}  # keyboard on the USB cable
 DONGLE_IDS = {(0x0C45, 0xFDFD)}                  # 2.4 GHz receiver
