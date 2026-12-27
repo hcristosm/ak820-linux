@@ -349,8 +349,8 @@ def web_live(colors):
     """colors: {light_index: (r,g,b)} -> consecutive (key, r, g, b) entries. This firmware counts keys from 0 in rows
     of 16, light_index from 1 in rows of 18. Keys that only some layouts have are not in KEYS: they copy a neighbor."""
     keys = {(i - 1) // 18 * 16 + (i - 1) % 18: rgb for i, rgb in colors.items()}
-    # ISO keys left of Enter and right of the left Shift; End, which most layouts have in the place of Home
-    for key, near in ((97, "enter"), (98, "lshift"), (107, "home")):
+    # ISO keys left of Enter and right of the left Shift
+    for key, near in ((97, "enter"), (98, "lshift")):
         if KEYS[near] in colors:
             keys[key] = colors[KEYS[near]]
     return b"".join(bytes([k, *rgb]) for k, rgb in sorted(keys.items()))
@@ -833,11 +833,11 @@ def selftest_web():
     grid = key_grid()
     data = web_live({i: (i, 0, 0) for i in grid})
     keys = dict(zip(data[::4], data[1::4]))
-    assert len(data) == 4 * (len(grid) + 3)
+    assert len(data) == 4 * (len(grid) + 2)
     for name, key in dict(esc=0, delete=106, grave=16, backspace=92, tab=32, a=49, enter=76, lshift=64, up=90,
                           space=83, right=91).items():  # numbers from the web driver's layout of the 0c45:800a
         assert keys[key] == KEYS[name], name
-    assert keys[97] == KEYS["enter"] and keys[98] == KEYS["lshift"] and keys[107] == KEYS["home"]
+    assert keys[97] == KEYS["enter"] and keys[98] == KEYS["lshift"]
     seen.clear()
     during(lambda: kb.live({i: (1, 2, 3) for i in grid}), theirs[0], 0x32, [b""] * 6)
     assert [p[:8] for p in seen] == [bytes([0xAA, 0x32, n, at & 0xFF, at >> 8, 0, at == 280, 0])
