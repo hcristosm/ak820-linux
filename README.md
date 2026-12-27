@@ -5,7 +5,7 @@
 # ak820-linux
 
 **RGB lighting, screen GIFs and music mode for the AJAZZ AK820 Pro keyboard, on Linux.**<br>
-No Windows, no vendor software: one download that runs on most distros.
+No Windows, no vendor software: one download that runs on any modern distro.
 
 [![Latest release](https://img.shields.io/github/v/release/hcristosm/ak820-linux?label=release)](https://github.com/hcristosm/ak820-linux/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/hcristosm/ak820-linux)](LICENSE)
@@ -27,8 +27,8 @@ The AppImage includes Python and Qt. The first time, it asks for your password
 once so your user can open the keyboard (it installs a udev rule). Connect the keyboard with the USB cable, or
 through its [2.4 GHz dongle](#24-ghz-dongle) for effects and the clock. Bluetooth is not supported.
 
-Runs on x86_64 distros with glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36, Linux Mint 21 and
-anything newer. Want it in your app menu? [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) or
+Runs on any x86_64 Linux distro with glibc 2.35 or newer, which is nearly every one released since 2022. Want it in
+your app menu? [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) or
 [AppImageLauncher](https://github.com/TheAssassin/AppImageLauncher) add it for you.
 
 ## Features
@@ -69,25 +69,7 @@ In **Screen**, choose the exported `.webm` file directly. Use **Crop to fill** o
 pick a **WebM background** for transparent areas. Check the animation, then click **Send to screen** to replace
 the current picture. The preview and upload use the same first 140 frames. The original file stays unchanged.
 
-## Tested on
-
-| Distro | How | Version |
-|---|---|---|
-| Linux Mint 22.3 (Cinnamon) | AppImage and `install.sh` | 0.3.3 |
-| Fedora 44 (KDE Plasma, Wayland) | AppImage and `install.sh` | 0.3.3 |
-| Ubuntu 26.04 LTS (GNOME) | AppImage and `install.sh` | 0.3.3 |
-| Ubuntu 26.10 | AppImage | 0.3.3 |
-| Debian 13 (GNOME) | AppImage and `install.sh` | 0.3.3 |
-| Linux Mint 27 (Cinnamon) | AppImage | 0.3.3 |
-| Arch Linux | AppImage | 0.3.3 |
-| CachyOS | AppImage | 0.3.3 |
-| Nobara | AppImage | 0.3.3 |
-| Fedora Silverblue 45 | AppImage | 0.3.3 |
-| Red Hat Enterprise Linux 10 | AppImage | 0.3.3 |
-| openSUSE Tumbleweed | AppImage | 0.3.3 |
-
-Tried it on another distro? [Open an issue](https://github.com/hcristosm/ak820-linux/issues) and say whether it
-worked, so this table can grow.
+## Supported keyboards
 
 | Keyboard | USB ID | Status |
 |---|---|---|
