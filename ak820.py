@@ -142,6 +142,7 @@ def setup():
 
 class Kbd:
     NAME, MISSING = "USB cable", ()  # MISSING: commands this connection can't do
+    FADE = 0.8  # music: how much of the light is left after 60 ms without sound
 
     def __init__(self):
         self.fd = open_hidraw(0xFF13)
@@ -268,7 +269,8 @@ class Dongle:
 class WebKbd:
     """The keyboard on the cable with the firmware AJAZZ's web driver talks to (0xff67 + 0xff68, no 0xff13).
     A command is output reports of aa, op, length, offset (2 bytes), 0, last?, 0, data; each is answered 55, op, ..."""
-    NAME, MISSING = "USB cable (web-driver firmware)", ("keys", "music")
+    NAME, MISSING = "USB cable (web-driver firmware)", ("keys",)
+    FADE = 0.6  # takes twice the frames per second, so the light can fall faster without flicker
 
     def __init__(self):
         found = interfaces(VID_PIDS)
@@ -323,10 +325,14 @@ class WebKbd:
             self.send(self.bulk, p, 0x41, timeout=2)
             progress(i + 1, len(packets))
 
-    def missing(self, *_):
-        sys.exit("per-key colors and music are not supported on this keyboard's firmware yet")
+    def live(self, colors):
+        """One real-time frame, as the web driver's music page sends it."""
+        self.command(0x32, web_live(colors))
 
-    set_keys = live = missing
+    def missing(self, *_):
+        sys.exit("per-key colors are not supported on this keyboard's firmware yet")
+
+    set_keys = missing
 
 
 def web_packets(op, data, size):
@@ -337,6 +343,17 @@ def web_packets(op, data, size):
         head = bytes([0xAA, op, len(part), at & 0xFF, at >> 8, 0, at + step >= len(data), 0])
         out.append((head + part).ljust(size, b"\0"))
     return out
+
+
+def web_live(colors):
+    """colors: {light_index: (r,g,b)} -> consecutive (key, r, g, b) entries. This firmware counts keys from 0 in rows
+    of 16, light_index from 1 in rows of 18. Keys that only some layouts have are not in KEYS: they copy a neighbor."""
+    keys = {(i - 1) // 18 * 16 + (i - 1) % 18: rgb for i, rgb in colors.items()}
+    # ISO keys left of Enter and right of the left Shift; End, which most layouts have in the place of Home
+    for key, near in ((97, "enter"), (98, "lshift"), (107, "home")):
+        if KEYS[near] in colors:
+            keys[key] = colors[KEYS[near]]
+    return b"".join(bytes([k, *rgb]) for k, rgb in sorted(keys.items()))
 
 
 def web_time(t):
@@ -413,6 +430,7 @@ def grad(t, colors=None):
 
 STYLES = ("meter", "center", "spectrum", "pulse")
 BANDS = 16    # spectrum columns
+FRAME = 1 / 30  # seconds per music frame at best; the 0xff13 firmware needs ~60 ms
 TILT = 0.15   # spectrum: boost per band so treble isn't always lower than bass (music falls ~3 dB/octave)
 
 
@@ -464,10 +482,13 @@ def music(kb, opts=lambda: {}, stop=lambda: False):
         sys.exit("music needs parec (Fedora: pulseaudio-utils, Debian/Ubuntu: pulseaudio-utils)")
     fd, buf, grid = rec.stdout.fileno(), b"", key_grid()
     peak, shown, bpeak, bshown = 0.05, 0.0, 1.0, [0.0] * BANDS
-    avg, k, t, last_beat = 0.0, 0.0, 0.0, 0.0
+    avg, k, t, last_beat, last = 0.0, 0.0, 0.0, 0.0, time.monotonic() - FRAME
     os.set_blocking(fd, False)
     try:
         while not stop():
+            start = time.monotonic()
+            steps, last = (start - last) / 0.06, start  # smoothing is per 60 ms, whatever the frame rate
+            fade = kb.FADE ** steps
             o = opts()
             style, gain, colors = o.get("style", "meter"), o.get("gain", 1.0), o.get("colors")
             try:
@@ -478,20 +499,21 @@ def music(kb, opts=lambda: {}, stop=lambda: False):
             except BlockingIOError:
                 pass
             level = rms(buf[-2048:])
-            peak = max(level, peak * 0.995, 0.01)  # auto gain: follows the loudest recent moment
-            shown = max(min(1.0, level / peak * gain), shown * 0.8)  # fast attack, smooth fall
+            peak = max(level, peak * 0.995 ** steps, 0.01)  # auto gain: follows the loudest recent moment
+            shown = max(min(1.0, level / peak * gain), shown * fade)  # fast attack, smooth fall
             if style == "spectrum" and len(buf) >= 4096:
                 raw = [v + TILT * i for i, v in enumerate(spectrum(buf))]
-                bpeak = max(max(raw), bpeak * 0.995, 1.0)
+                bpeak = max(max(raw), bpeak * 0.995 ** steps, 1.0)
                 # show the top 4*gain log units (~35 dB at gain 1) under the recent peak
-                bshown = [max(min(1.0, max(0.0, 1 - (bpeak - v) / (4 * gain))), s * 0.8) for v, s in zip(raw, bshown)]
+                bshown = [max(min(1.0, max(0.0, 1 - (bpeak - v) / (4 * gain))), s * fade) for v, s in zip(raw, bshown)]
             now = time.monotonic()
             if level * gain > avg * 1.5 and level > 0.01 and now - last_beat > 0.15:  # beat: jump above the average
                 k, t, last_beat = 1.0, (t + 0.37) % 1, now
             else:
-                k *= 0.8
-            avg = avg * 0.9 + level * 0.1
-            kb.live(render(style, grid, colors, shown, bshown, (k, t)))  # ~60 ms per frame paces the loop
+                k *= fade
+            avg += (level - avg) * (1 - 0.9 ** steps)
+            kb.live(render(style, grid, colors, shown, bshown, (k, t)))
+            time.sleep(max(0, start + FRAME - time.monotonic()))  # the web-driver firmware takes ~12 ms
     finally:
         rec.terminate()
 
@@ -806,12 +828,23 @@ def selftest_web():
         assert steps == [(i, 9) for i in range(1, 10)]
     finally:
         globals()["open_hidraw"] = real_open
-    for call in (lambda: kb.set_keys({}), lambda: kb.live({})):
-        try:
-            call()
-            raise AssertionError("expected an error")
-        except SystemExit as e:
-            assert "firmware" in str(e)
+    grid = key_grid()
+    data = web_live({i: (i, 0, 0) for i in grid})
+    keys = dict(zip(data[::4], data[1::4]))
+    assert len(data) == 4 * (len(grid) + 3)
+    for name, key in dict(esc=0, delete=106, grave=16, backspace=92, tab=32, a=49, enter=76, lshift=64, up=90,
+                          space=83, right=91).items():  # numbers from the web driver's layout of the 0c45:800a
+        assert keys[key] == KEYS[name], name
+    assert keys[97] == KEYS["enter"] and keys[98] == KEYS["lshift"] and keys[107] == KEYS["home"]
+    seen.clear()
+    during(lambda: kb.live({i: (1, 2, 3) for i in grid}), theirs[0], 0x32, [b""] * 6)
+    assert [p[:8] for p in seen] == [bytes([0xAA, 0x32, n, at & 0xFF, at >> 8, 0, at == 280, 0])
+                                     for at, n in zip(range(0, 281, 56), [56] * 5 + [len(data) - 280])]
+    try:
+        kb.set_keys({})
+        raise AssertionError("expected an error")
+    except SystemExit as e:
+        assert "firmware" in str(e)
     kb.close()
     for sock in ours + theirs:
         sock.close()

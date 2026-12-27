@@ -60,8 +60,10 @@ Both use output reports without a report ID. A command is one or more packets of
 |---|---|---|
 | `10` | info | send 48 zero bytes' worth of packets. Reply: `[4..5]` vendor ID, `[6..7]` product ID, `[8..9]` firmware, `[22..23]` most frames the screen holds |
 | `23` | lighting effect | the first 16 bytes of the feature-report packet above, with `[4]` = `FF` |
+| `32` | one real-time frame of key colors (music) | 4 bytes per key: key number, r, g, b. Keys count from 0 in rows of 16: with the light index of the other firmware, `(i - 1) / 18 * 16 + (i - 1) % 18`; `97` and `98` are the extra ISO keys, `107` is End (Spanish and US layouts; `104`, Home, on the German one). The web driver sends it for its music mode; the keyboard answers each packet with its data |
 | `34` | clock | `5A 01 5A`, year-2000, month, day, hour, minute, second, weekday (Sunday = 0), padded to 24 bytes |
 | `50` | screen, on `0xff67` | `AA 50`, packet number, packet count (2 bytes each), `50 06`, then the data. Same header and frames as above, but `00` in place of the last frame's delay. Each packet is answered `55 41` |
 
-Not tested here on a keyboard with this firmware. From [ak820pro-modder](https://github.com/wsclx/ak820pro-modder)
+`10`, `23`, `32` and `34` were tested on firmware 1.16; `32` comes from the web driver's own code. The rest is not tested
+here, and comes from [ak820pro-modder](https://github.com/wsclx/ak820pro-modder)
 (firmware 1.07) and [ak820-screen](https://github.com/fromagge/ak820-screen) (firmware 1.16), which did.
